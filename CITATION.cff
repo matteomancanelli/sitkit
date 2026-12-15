@@ -1,0 +1,18 @@
+cff-version: 1.2.0
+message: "If you use SitKit, please cite it as below."
+type: software
+title: "SitKit: reasoning in the situation calculus and Golog"
+abstract: "A Python library for basic action theories in the situation calculus."
+authors:
+  - family-names: Mancanelli
+    given-names: Matteo
+    orcid: "https://orcid.org/0009-0004-9547-7115"
+version: 0.1.0
+license: MIT
+repository-code: "https://github.com/matteomancanelli/sitkit"
+keywords:
+  - situation calculus
+  - basic action theories
+  - Golog
+  - regression
+  - knowledge representation

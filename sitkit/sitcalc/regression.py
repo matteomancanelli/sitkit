@@ -1,0 +1,240 @@
+from __future__ import annotations
+
+from .formulas import *
+from .terms import *
+from .theory import *
+from .instantiate import *
+from .situation_ops import *
+from .simplification import *
+from .substitution import free_object_vars, fresh_var_like
+from .traversal import (
+    immediate_terms, immediate_subterms, map_immediate_terms, map_immediate_subterms,
+    map_immediate_subformulas,
+)
+from sitkit.golog.programs import *
+
+__all__ = ["regress_through_program", "regress", "regress_to_S0"]
+
+
+_ATOM_TYPES = (Predicate, PredicateFluent, Poss, Eq, Comparison)
+
+
+def _find_innermost_ff_at_do(term: Term):
+    """An innermost functional-fluent term evaluated at a ``do`` situation
+    inside ``term`` (children are inspected before the term itself), or None."""
+    for sub in immediate_subterms(term):
+        found = _find_innermost_ff_at_do(sub)
+        if found is not None:
+            return found
+    if isinstance(term, FunctionalFluentTerm) and isinstance(term.situation, DoTerm):
+        return term
+    return None
+
+
+def _find_ff_at_do(formula: Formula):
+    """A functional fluent at a ``do`` situation occurring in an atom's terms."""
+    for t in immediate_terms(formula):
+        found = _find_innermost_ff_at_do(t)
+        if found is not None:
+            return found
+    return None
+
+
+def _replace_term(term: Term, old: Term, new: Term) -> Term:
+    if term == old:
+        return new
+    return map_immediate_subterms(term, lambda t: _replace_term(t, old, new))
+
+
+def _replace_term_in_formula(formula: Formula, old: Term, new: Term) -> Formula:
+    formula = map_immediate_terms(formula, lambda t: _replace_term(t, old, new))
+    return map_immediate_subformulas(formula, lambda g: _replace_term_in_formula(g, old, new))
+
+
+def _lift_functional_fluent(formula: Formula, ff: FunctionalFluentTerm, theory) -> Formula:
+    """Reiter's functional regression step: an atom ``A[...f(t,do(a,s))...]``
+    becomes ``exists y. ( f(t,do(a,s)) = y )_via-SSA & A[...f.../y]``."""
+    y = fresh_var_like(Var("v", ff.result_sort), free_object_vars(formula))
+    ssa = theory.get_functional_ssa(ff.name)
+    phi = instantiate_functional_ssa(ssa, ff, y)
+    replaced = _replace_term_in_formula(formula, ff, y)
+    return Exists((y,), And((phi, replaced)))
+
+
+def regress_through_program(
+    formula: Formula,
+    program: Program,
+    situation: SituationTerm,
+    theory: BasicActionTheory,
+) -> Formula:
+    """Existentially-extended regression R[phi, delta] (Luo et al. 2020, Def. 20).
+
+    Given a situation-suppressed goal ``formula`` (or one already uniform in
+    ``situation``) and an iteration-free Golog program ``program``, returns a
+    formula uniform in ``situation`` expressing that there is an execution of
+    ``program`` from ``situation`` after which the goal holds. Formally
+    (Prop. 8): ``D |= R[phi, delta] == exists s'. Do(delta, situation, s') & phi[s']``.
+
+    The result is always a state formula uniform in ``situation``, regardless of
+    the shape of ``program``.
+    """
+    if is_situation_suppressed(formula):
+        goal = restore_situation(formula, situation)
+    elif is_uniform_in(formula, situation):
+        goal = formula
+    else:
+        raise ValueError(
+            "Goal must be situation-suppressed or uniform in the given situation."
+        )
+
+    return _regress_through(goal, program, situation, theory)
+
+
+def _regress_through(
+    goal: Formula,
+    program: Program,
+    situation: SituationTerm,
+    theory: BasicActionTheory,
+) -> Formula:
+    # Invariant: ``goal`` is uniform in ``situation``; the result is too.
+
+    if isinstance(program, Nil):
+        # R[phi, nil] = phi[situation]
+        return goal
+
+    if isinstance(program, PrimAction):
+        # R[phi, alpha] = R_D[Poss(alpha, s) & phi(do(alpha, s))]
+        a = as_action_term(program)
+        shifted_goal = restore_situation(suppress_situation(goal), DoTerm(a, situation))
+        return regress(And((Poss(a, situation), shifted_goal)), theory)
+
+    if isinstance(program, TestFormula):
+        # R[phi, psi?] = psi[situation] & phi[situation]
+        condition = program.condition
+        if is_situation_suppressed(condition):
+            condition = restore_situation(condition, situation)
+        return And((condition, goal))
+
+    if isinstance(program, Seq):
+        # R[phi, d1; d2] = R[R[phi, d2], d1]
+        inner = _regress_through(goal, program.second, situation, theory)
+        return _regress_through(inner, program.first, situation, theory)
+
+    if isinstance(program, Choice):
+        # R[phi, d1 | d2] = R[phi, d1] | R[phi, d2]
+        return Or((
+            _regress_through(goal, program.left, situation, theory),
+            _regress_through(goal, program.right, situation, theory),
+        ))
+
+    if isinstance(program, IfThenElse):
+        # R[phi, if psi then d1 else d2] = R[phi, (psi?; d1) | (~psi?; d2)];
+        # the deterministic conditional regresses as the disjunction it stands for.
+        desugared = Choice(
+            Seq(TestFormula(program.condition), program.then_branch),
+            Seq(TestFormula(Not(program.condition)), program.else_branch),
+        )
+        return _regress_through(goal, desugared, situation, theory)
+
+    if isinstance(program, Pick):
+        # R[phi, (pi x) d(x)] = (exists x) R[phi, d(x)]
+        return Exists(program.vars, _regress_through(goal, program.body, situation, theory))
+
+    raise NotImplementedError(f"Unsupported program type: {type(program)}")
+
+
+def _eq_functional_side(formula: Eq):
+    """If ``formula`` is ``f(t, do(a, s)) = u`` (or ``u = f(...)``) with a single
+    top-level functional fluent at a do situation and the other side free of any
+    functional fluent at a do situation, return ``(ff, other)``; else ``None``."""
+    left, right = formula.left, formula.right
+    for ff, other in ((left, right), (right, left)):
+        if (isinstance(ff, FunctionalFluentTerm) and isinstance(ff.situation, DoTerm)
+                and _find_innermost_ff_at_do(other) is None):
+            return ff, other
+    return None
+
+
+def regress(formula: Formula, theory: BasicActionTheory,) -> Formula:
+    # Direct case f(t, do(a, s)) = u: substitute u for the value variable in the
+    # functional successor state axiom (no existential needed -- this keeps the
+    # common case, including inertial fluents, from accumulating redundant lifts).
+    if isinstance(formula, Eq):
+        pair = _eq_functional_side(formula)
+        if pair is not None:
+            ff, other = pair
+            ssa = theory.get_functional_ssa(ff.name)
+            return regress(instantiate_functional_ssa(ssa, ff, other), theory)
+
+    # General functional-fluent lifting: an atom carrying a functional fluent at a
+    # do situation (e.g. inside arithmetic or an order atom) is regressed by
+    # introducing an existential for its value and replacing it via the SSA.
+    if isinstance(formula, _ATOM_TYPES):
+        ff = _find_ff_at_do(formula)
+        if ff is not None:
+            return regress(_lift_functional_fluent(formula, ff, theory), theory)
+
+    if isinstance(formula, (Top, Bottom, Predicate, Eq, Comparison)):
+        return formula
+
+    if isinstance(formula, PredicateFluent) and not isinstance(formula.situation, DoTerm):
+        return formula
+
+    if isinstance(formula, PredicateFluent) and isinstance(formula.situation, DoTerm):
+        rhs = instantiate_ssa(
+            theory.get_ssa(formula.name),
+            formula
+        )
+
+        return regress(rhs, theory)
+
+    if isinstance(formula, Poss):
+        rhs = instantiate_precondition_axiom(
+                theory.get_precondition_axiom(formula.action.name),
+                formula.action,
+                formula.situation,
+            )
+
+        return regress(rhs, theory)
+
+    if isinstance(formula, Not):
+        return Not(regress(formula.body, theory))
+
+    if isinstance(formula, And):
+        return And(tuple(regress(part, theory) for part in formula.parts))
+
+    if isinstance(formula, Or):
+        return Or(tuple(regress(part, theory) for part in formula.parts))
+
+    if isinstance(formula, Implies):
+        return Implies(
+            regress(formula.left, theory),
+            regress(formula.right, theory),
+        )
+
+    if isinstance(formula, Iff):
+        return Iff(
+            regress(formula.left, theory),
+            regress(formula.right, theory),
+        )
+
+    if isinstance(formula, Forall):
+        return Forall(
+            formula.vars,
+            regress(formula.body, theory),
+        )
+
+    if isinstance(formula, Exists):
+        return Exists(
+            formula.vars,
+            regress(formula.body, theory),
+        )
+
+    raise NotImplementedError(f"Unsupported formula type: {type(formula)}")
+
+
+def regress_to_S0(formula: Formula, theory: BasicActionTheory) -> Formula:
+    while not is_uniform_in_S0(formula):
+        formula = regress(formula, theory)
+        formula = simplify(formula)
+    return formula

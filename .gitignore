@@ -1,0 +1,17 @@
+__pycache__/
+*.py[cod]
+
+# packaging / build artifacts
+*.egg-info/
+build/
+dist/
+
+# test / tooling caches
+.pytest_cache/
+
+# local notes
+ATTIVITA_ASTRAZIONI.md
+CHECKPOINT_AAAI27.md
+
+# virtual environments
+.venv/

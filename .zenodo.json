@@ -1,0 +1,19 @@
+{
+  "upload_type": "software",
+  "license": "MIT",
+  "creators": [
+    {
+      "name": "Mancanelli, Matteo",
+      "orcid": "0009-0004-9547-7115"
+    }
+  ],
+  "title": "SitKit: reasoning in the situation calculus and Golog",
+  "description": "A Python library for basic action theories in the situation calculus.",
+  "keywords": [
+    "situation calculus",
+    "basic action theories",
+    "Golog",
+    "regression",
+    "knowledge representation"
+  ]
+}
