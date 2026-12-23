@@ -11,17 +11,27 @@ A refinement mapping ``m`` relates a high-level (HL) theory to a low-level (LL) 
 A symbol that is *not* in the mapping is kept and maps to itself. The mapping is
 extended homomorphically to formulas (``map_formula``) and
 to programs (``map_program``), commuting with the connectives, quantifiers, and
-program constructors. Mappings compose: ``(m1 . m2)(sigma) = m2(m1(sigma))``
-(``compose(m1, m2)`` applies ``m1`` first, then ``m2``), so a sequence of
-mappings collapses into a single one.
+program constructors. The application is simultaneous: an image is never mapped
+again, so an HL fluent and an LL fluent may share a name. Mappings compose:
+``(m1 . m2)(sigma) = m2(m1(sigma))`` (``compose(m1, m2)`` applies ``m1`` first,
+then ``m2``), so a sequence of mappings collapses into a single one.
+
+For nondeterministic theories (:mod:`sitkit.sitcalc.ndbat`) an HL action has two
+images (Banihashemi, De Giacomo and Lespérance): ``m_a(A(x))``, a
+program over LL *agent* actions, and ``m_s(A(x, e))``, a program over LL
+*system* actions, one for each HL reaction ``e``. They are kept in
+``agent_actions`` and ``system_actions``; an action in ``actions`` has the same
+image for both. ``system_actions`` maps an HL action with reactions to one
+program per reaction (by the reaction's name), and an HL action without
+reactions to a single program.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Dict, Tuple
+from typing import Dict, Tuple, Union
 
-from sitkit.sitcalc.terms import Var, Term
+from sitkit.sitcalc.terms import Const, Var, Term
 from sitkit.sitcalc.formulas import *
 from sitkit.sitcalc.substitution import subst_formula
 from sitkit.sitcalc.situation_ops import restore_situation
@@ -53,9 +63,66 @@ class RefinementMapping:
     actions: Dict[str, ActionMapping] = field(default_factory=dict)
     # HL fluent name -> its defining LL state formula (parameterized)
     fluents: Dict[str, FluentMapping] = field(default_factory=dict)
+    # HL action name -> m_a, a program over LL agent actions
+    agent_actions: Dict[str, ActionMapping] = field(default_factory=dict)
+    # HL action name -> m_s: one program, or one per HL reaction (by name)
+    system_actions: Dict[str, Union[ActionMapping, Dict[str, ActionMapping]]] = field(default_factory=dict)
 
     def map_action_to(self, name: str, params: Tuple[Var, ...], program: Program) -> None:
         self.actions[name] = ActionMapping(params, program)
+
+    def map_agent_action_to(self, name: str, params: Tuple[Var, ...], program: Program) -> None:
+        """``m_a(name(params)) = program``; ``params`` are the agent parameters."""
+        self.agent_actions[name] = ActionMapping(params, program)
+
+    def map_system_action_to(self, name: str, params: Tuple[Var, ...], program: Program,
+                             reaction: str | None = None) -> None:
+        """``m_s(name(params, reaction)) = program``, or ``m_s(name(params))``
+        without a reaction; ``params`` are the agent parameters."""
+        if reaction is None:
+            self.system_actions[name] = ActionMapping(params, program)
+        else:
+            entry = self.system_actions.setdefault(name, {})
+            if not isinstance(entry, dict):
+                raise ValueError(f"m_s({name}) already has a single program")
+            entry[reaction] = ActionMapping(params, program)
+
+    @property
+    def is_nondeterministic(self) -> bool:
+        """Whether the mapping has separate agent and system images."""
+        return bool(self.agent_actions or self.system_actions)
+
+    def map_agent_action(self, action) -> Program:
+        """``m_a`` of the HL agent action ``A(args)``."""
+        entry = self.agent_actions.get(action.name)
+        if entry is None:
+            return self.map_action(action)
+        return subst_program(entry.program, dict(zip(entry.params, action.args)))
+
+    def map_system_action(self, action) -> Program:
+        """``m_s`` of the HL system action ``A(args, e)`` (``A(args)`` if ``A`` has
+        no reactions). For a reaction that is not a constant, the result is the
+        choice ``(e = r1)? ; m_s(A(args, r1)) | ...`` over the reactions."""
+        entry = self.system_actions.get(action.name)
+        if entry is None:
+            return self.map_action(action)
+        if isinstance(entry, ActionMapping):
+            return subst_program(entry.program, dict(zip(entry.params, action.args)))
+        *args, reaction = action.args
+        branches = []
+        for name, image in entry.items():
+            program = subst_program(image.program, dict(zip(image.params, args)))
+            if isinstance(reaction, Const):
+                if reaction.name == name:
+                    return program
+                continue
+            branches.append(Seq(TestFormula(Eq(reaction, Const(name, reaction.sort))), program))
+        if not branches:
+            raise KeyError(f"m_s({action.name}) has no program for reaction {reaction}")
+        result = branches[-1]
+        for branch in reversed(branches[:-1]):
+            result = Choice(branch, result)
+        return result
 
     def map_fluent_to(self, name: str, params: Tuple[Var, ...], formula: Formula) -> None:
         self.fluents[name] = FluentMapping(params, formula)
@@ -113,7 +180,10 @@ def compose(upper: RefinementMapping, lower: RefinementMapping) -> RefinementMap
 
     ``(m1 . m2)(sigma) = m2(m1(sigma))`` for every primitive symbol ``sigma``.
     The result maps the top symbols all the way down to the bottom theory.
+    Mappings with agent or system actions are not composed.
     """
+    if upper.is_nondeterministic or lower.is_nondeterministic:
+        raise ValueError("compose does not support mappings with agent_actions or system_actions")
     composed = RefinementMapping()
 
     # Symbols mapped by `upper`: push their images through `lower`.

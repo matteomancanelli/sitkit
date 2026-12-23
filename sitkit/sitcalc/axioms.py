@@ -8,7 +8,7 @@ from .terms import *
 
 __all__ = [
     "ActionPattern", "PredicateFluentPattern", "FunctionalFluentPattern",
-    "ActionPreconditionAxiom", "SuccessorStateAxiom", "EffectAxiom",
+    "ActionPreconditionAxiom", "AgentPreconditionAxiom", "SuccessorStateAxiom", "EffectAxiom",
     "FunctionalSuccessorStateAxiom", "FunctionalEffectAxiom"
 ]
 
@@ -49,6 +49,16 @@ class FunctionalFluentPattern:
 
 @dataclass(frozen=True)
 class ActionPreconditionAxiom:
+    action: ActionPattern
+    situation: SituationVar
+    rhs: Formula
+
+
+@dataclass(frozen=True)
+class AgentPreconditionAxiom:
+    """``Poss_ag(A(x), s) <-> rhs`` for an action ``A(x, e)`` with reactions: when
+    the agent can do ``A(x)``, whatever the reaction. ``action`` has the agent
+    parameters ``x`` only, so ``rhs`` cannot mention the reaction ``e``."""
     action: ActionPattern
     situation: SituationVar
     rhs: Formula

@@ -1,0 +1,35 @@
+# A nondeterministic theory (NDBAT): pushing a door opens it, or jams it.
+# `push` has the reactions ok and jam, an explicit last parameter e:Reaction,
+# a precondition for the system action push(d, e) and an agent precondition for
+# push(d). The loader adds the guard `e = ok | e = jam` to the precondition.
+
+theory: jam_ll
+sorts: [Door]
+
+constants:
+  - { name: door1, sort: Door }
+
+actions:
+  - { name: push, params: [d, e:Reaction], reactions: [ok, jam] }
+  - { name: kick, params: [d] }
+
+fluents:
+  - { name: Open,   params: [d] }
+  - { name: Jammed, params: [d] }
+
+preconditions:
+  push: ~Open(d) & ~Jammed(d)
+  kick: Jammed(d)
+
+agent_preconditions:
+  push: ~Open(d) & ~Jammed(d)
+
+effects:
+  - { action: push, fluent: Open(d),   condition: e = ok }
+  - { action: push, fluent: Jammed(d), condition: e = jam }
+  - { action: kick, fluent: Jammed(d), sign: "-" }
+  - { action: kick, fluent: Open(d) }
+
+initial:
+  - ~Open(door1)
+  - ~Jammed(door1)

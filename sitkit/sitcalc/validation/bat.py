@@ -41,6 +41,17 @@ def validate_bat(theory: BasicActionTheory) -> List[ValidationError]:
             )
         )
 
+    for i, formula in enumerate(getattr(theory, "typing_axioms", [])):
+        free_sit = free_variables(formula).situations
+        errs.extend(
+            validate_formula(
+                formula,
+                theory,
+                ValidationContext(situation_vars=set(free_sit)),
+                location=f"typing_axioms[{i}]",
+            )
+        )
+
     for i, formula in enumerate(theory.state_constraints):
         # A state constraint is `forall s. S0 <= s -> phi[s]`: its object variables
         # must be bound, but it may carry a single free situation variable (the s

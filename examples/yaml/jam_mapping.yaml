@@ -1,0 +1,13 @@
+# A refinement mapping from jam_hl.yaml to jam_ll.yaml. Both HL actions need
+# agent and system images: `try` has reactions, and the refinement of `open` uses
+# push, which has reactions. Agent programs call push(d), system programs
+# push(d, e). The fluents are not listed: each denotes the LL fluent with the
+# same name.
+agent_actions:
+  open(d): push(d); (Jammed(d)?; kick(d) | Open(d)?)
+  try(d): push(d)
+system_actions:
+  open(d): pi e:Reaction. push(d, e); (e = jam?; kick(d) | e = ok?)
+  try(d):
+    ok: push(d, ok)
+    jam: push(d, jam)

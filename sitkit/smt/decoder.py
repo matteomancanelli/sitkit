@@ -146,8 +146,9 @@ class Z3Decoder:
         bound: List[Var] = []
         for i in range(e.num_vars()):
             bound.append(Var(e.var_name(i), self._decode_sort(e.var_sort(i))))
-        # Extend the environment: index 0 refers to the innermost (last) binder.
-        new_env = env + list(reversed(bound))
+        # Extend the environment. _decode_term reads index i at env[-1 - i], so
+        # the last binder (index 0) must come last.
+        new_env = env + bound
         body = self._decode_formula(e.body(), new_env)
         node = Forall if e.is_forall() else Exists
         return node(tuple(bound), body)

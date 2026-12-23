@@ -12,11 +12,20 @@ from __future__ import annotations
 
 import re
 
-__all__ = ["ParseError", "KEYWORDS", "tokenize", "is_identifier", "is_integer"]
+__all__ = [
+    "ParseError", "KEYWORDS", "tokenize", "tokenize_spans", "is_identifier", "is_integer",
+]
 
 
 class ParseError(ValueError):
-    """Raised on any lexing or parsing failure."""
+    """Raised on any lexing or parsing failure.
+
+    ``offset`` is the character offset in the parsed text of the token where the
+    error was found, or ``None`` when it is not known."""
+
+    def __init__(self, message: str, offset: int | None = None):
+        super().__init__(message)
+        self.offset = offset
 
 
 # Keywords are matched as whole identifiers (see the alternation below). They are
@@ -43,14 +52,23 @@ _TOKEN_RE = re.compile(
 
 
 def tokenize(text: str) -> list[str]:
-    tokens = _TOKEN_RE.findall(text)
+    return [token for token, _ in tokenize_spans(text)]
 
-    rebuilt = "".join(tokens).replace(" ", "")
-    original = re.sub(r"\s+", "", text)
-    if rebuilt != original:
-        raise ParseError(f"Could not tokenize input near: {text!r}")
 
-    return tokens
+def tokenize_spans(text: str) -> list[tuple[str, int]]:
+    """The tokens of ``text`` with the character offset where each one starts."""
+    spans: list[tuple[str, int]] = []
+    end = 0
+    for match in _TOKEN_RE.finditer(text):
+        if match.start() != end:
+            break
+        spans.append((match.group(1), match.start(1)))
+        end = match.end()
+    rest = text[end:]
+    if rest.strip():
+        offset = end + len(rest) - len(rest.lstrip())
+        raise ParseError(f"Could not tokenize input near: {text[offset:offset + 20]!r}", offset)
+    return spans
 
 
 def is_identifier(token: str) -> bool:

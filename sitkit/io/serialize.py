@@ -14,6 +14,11 @@ simplification only, so they can be more verbose than the in-memory ones.
 
 Formulas are emitted *situation-suppressed*, matching what the schema expects
 (the loader restores ``s`` / ``S0`` per field).
+
+A nondeterministic theory is written with its reactions and agent
+preconditions; the guard on the reactions, which the loader adds to each
+precondition, is left out. :func:`mapping_to_dict` and :func:`dump_mapping` write
+a refinement mapping in the schema of :func:`sitkit.io.loader.load_mapping`.
 """
 
 from __future__ import annotations
@@ -27,17 +32,18 @@ from sitkit.sitcalc.terms import (
     Sort, Var, Const, Term, IntLiteral, NUMBER,
     SuppressedFunctionalFluent, FunctionalFluentTerm,
 )
-from sitkit.sitcalc.formulas import Formula, Predicate
+from sitkit.sitcalc.formulas import Formula, Predicate, And
 from sitkit.sitcalc.axioms import EffectAxiom, FunctionalEffectAxiom
 from sitkit.sitcalc.theory import BasicActionTheory
+from sitkit.sitcalc.ndbat import REACTION, reaction_guard
 from sitkit.sitcalc.substitution import subst_formula, subst_term
 from sitkit.sitcalc.situation_ops import suppress_situation, suppress_situation_term
 from sitkit.sitcalc.traversal import (
     immediate_subformulas, immediate_subterms, immediate_terms, free_variables,
 )
-from sitkit.io.printing import pp_formula, pp_term
+from sitkit.io.printing import pp_formula, pp_program, pp_term
 
-__all__ = ["SerializationError", "theory_to_dict", "dump_theory"]
+__all__ = ["SerializationError", "theory_to_dict", "dump_theory", "mapping_to_dict", "dump_mapping"]
 
 
 class SerializationError(ValueError):
@@ -170,13 +176,15 @@ def theory_to_dict(theory: BasicActionTheory) -> dict:
     all_formulas: List[Formula] = [
         *theory.initial_axioms,
         *theory.state_constraints,
+        *getattr(theory, "typing_axioms", []),
         *(ax.rhs for ax in theory.precondition_axioms.values()),
         *(e.condition for e in theory.effect_axioms),
         *(e.condition for e in theory.functional_effect_axioms),
     ]
 
-    constants: Dict[str, Const] = {}
-    rigid: Dict[str, Tuple[Sort, ...]] = {}
+    reactions = getattr(theory, "reactions", {})
+    constants: Dict[str, Const] = dict(theory.constants)
+    rigid: Dict[str, Tuple[Sort, ...]] = dict(theory.predicates)
     for formula in all_formulas:
         for sub in _subformulas(formula):
             if isinstance(sub, Predicate):
@@ -199,6 +207,7 @@ def theory_to_dict(theory: BasicActionTheory) -> dict:
     for sym in theory.functional_fluents.values():
         sorts.update(sym.arg_sorts)
         sorts.add(sym.result_sort)
+    constants = {n: c for n, c in constants.items() if c.sort != REACTION}
     for const in constants.values():
         sorts.add(const.sort)
     for arg_sorts in rigid.values():
@@ -207,8 +216,11 @@ def theory_to_dict(theory: BasicActionTheory) -> dict:
         for p in params:
             sorts.add(p.sort)
 
-    object_sorts = sorted((s for s in sorts if s != NUMBER), key=lambda s: s.name)
-    default_sort = object_sorts[0] if object_sorts else NUMBER
+    declared = [s for s in theory.sorts.values() if s not in (NUMBER, REACTION)]
+    object_sorts = declared + sorted((s for s in sorts if s not in (NUMBER, REACTION)
+                                      and s not in declared), key=lambda s: s.name)
+    default_sort = theory.default_sort or (
+        sorted(object_sorts, key=lambda s: s.name)[0] if object_sorts else NUMBER)
 
     data: dict = {"theory": theory.name}
     if object_sorts:
@@ -230,10 +242,12 @@ def theory_to_dict(theory: BasicActionTheory) -> dict:
 
     # Signature.
     if theory.actions:
-        data["actions"] = [
-            {"name": name, "params": [_param_spec(p, default_sort) for p in action_params[name]]}
-            for name in theory.actions
-        ]
+        data["actions"] = []
+        for name in theory.actions:
+            entry = {"name": name, "params": [_param_spec(p, default_sort) for p in action_params[name]]}
+            if name in reactions:
+                entry["reactions"] = [r.name for r in reactions[name]]
+            data["actions"].append(entry)
     if theory.fluents:
         data["fluents"] = [
             {"name": name, "params": [_param_spec(p, default_sort) for p in fluent_params[name]]}
@@ -251,9 +265,20 @@ def theory_to_dict(theory: BasicActionTheory) -> dict:
     preconditions = {}
     for name, axiom in theory.precondition_axioms.items():
         sub = _align(axiom.action.params, action_params[name], set(), f"precondition of {name}")
-        preconditions[name] = _fmt(_rename(sub, axiom.rhs), default_sort)
+        rhs = _rename(sub, axiom.rhs)
+        if name in reactions:
+            rhs = _without_guard(rhs, action_params[name][-1], reactions[name], name)
+        preconditions[name] = _fmt(rhs, default_sort)
     if preconditions:
         data["preconditions"] = preconditions
+
+    agent_preconditions = {}
+    for name, axiom in getattr(theory, "agent_precondition_axioms", {}).items():
+        sub = _align(axiom.action.params, action_params[name][:-1], set(),
+                     f"agent precondition of {name}")
+        agent_preconditions[name] = _fmt(_rename(sub, axiom.rhs), default_sort)
+    if agent_preconditions:
+        data["agent_preconditions"] = agent_preconditions
 
     # Effect axioms.
     effects = [_effect_entry(e, theory, action_params, fluent_params, default_sort)
@@ -271,7 +296,18 @@ def theory_to_dict(theory: BasicActionTheory) -> dict:
         data["initial"] = [_fmt(f, default_sort) for f in theory.initial_axioms]
     if theory.state_constraints:
         data["state_constraints"] = [_fmt(f, default_sort) for f in theory.state_constraints]
+    if getattr(theory, "typing_axioms", None):
+        data["typing"] = [_fmt(f, default_sort) for f in theory.typing_axioms]
     return data
+
+
+def _without_guard(rhs: Formula, var: Var, reactions, name: str) -> Formula:
+    """The precondition of a system action without the guard the loader adds."""
+    guard = reaction_guard(var, reactions)
+    if isinstance(rhs, And) and len(rhs.parts) == 2 and rhs.parts[0] == guard:
+        return rhs.parts[1]
+    raise SerializationError(f"precondition of {name}: it does not start with the guard on "
+                             "its reactions, as the loader writes it")
 
 
 def _effect_entry(eff: EffectAxiom, theory, action_params, fluent_params, default_sort) -> dict:
@@ -335,6 +371,67 @@ def dump_theory(theory: BasicActionTheory, path: str | Path, *, header: str | No
     text = yaml.safe_dump(
         theory_to_dict(theory), sort_keys=False, default_flow_style=False, width=100,
     )
+    with open(path, "w", encoding="utf-8") as f:
+        if header:
+            for line in header.splitlines():
+                f.write(f"# {line}\n".rstrip() + "\n" if line else "#\n")
+            f.write("\n")
+        f.write(text)
+
+
+def _mapping_default_sort(low: BasicActionTheory) -> Sort:
+    if low.default_sort is not None:
+        return low.default_sort
+    from sitkit.io.loader import _signature_sorts
+    return _signature_sorts(low)[1]
+
+
+def mapping_to_dict(mapping, low: BasicActionTheory, high: BasicActionTheory | None = None) -> dict:
+    """Render ``mapping`` (from ``high`` to ``low``) as a plain dict in the schema of
+    :func:`sitkit.io.loader.load_mapping`. Without ``high``, the heads carry the
+    sorts of their parameters that are not the LL default sort."""
+    default_sort = _mapping_default_sort(low)
+
+    def head(name: str, params) -> str:
+        if high is not None:
+            return _head(name, params)
+        if not params:
+            return name
+        return f"{name}({', '.join(_param_spec(p, default_sort) for p in params)})"
+
+    def program(entry) -> str:
+        return pp_program(entry.program, default_sort)
+
+    data: dict = {}
+    if mapping.fluents:
+        data["fluents"] = {head(n, e.params): pp_formula(e.formula, default_sort)
+                           for n, e in mapping.fluents.items()}
+    if mapping.actions:
+        data["actions"] = {head(n, e.params): program(e) for n, e in mapping.actions.items()}
+    if mapping.agent_actions:
+        data["agent_actions"] = {head(n, e.params): program(e)
+                                 for n, e in mapping.agent_actions.items()}
+    if mapping.system_actions:
+        system = {}
+        for name, entry in mapping.system_actions.items():
+            if isinstance(entry, dict):
+                first = next(iter(entry.values()))
+                system[head(name, first.params)] = {r: program(e) for r, e in entry.items()}
+            else:
+                system[head(name, entry.params)] = program(entry)
+        data["system_actions"] = system
+    return data
+
+
+def dump_mapping(mapping, path: str | Path, low: BasicActionTheory,
+                 high: BasicActionTheory | None = None, *, header: str | None = None) -> None:
+    """Write ``mapping`` to ``path`` as YAML in the schema of ``load_mapping``."""
+    _write(mapping_to_dict(mapping, low, high), path, header)
+
+
+def _write(data: dict, path: str | Path, header: str | None) -> None:
+    text = yaml.safe_dump(data, sort_keys=False, default_flow_style=False, width=100,
+                          allow_unicode=True)
     with open(path, "w", encoding="utf-8") as f:
         if header:
             for line in header.splitlines():

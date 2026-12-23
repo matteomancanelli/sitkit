@@ -1,9 +1,10 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Dict, List
+from typing import Dict, List, Optional, Tuple
 
 from .formulas import Formula
+from .terms import Const, Sort
 from .axioms import (
     ActionPreconditionAxiom, SuccessorStateAxiom, EffectAxiom,
     FunctionalSuccessorStateAxiom, FunctionalEffectAxiom,
@@ -25,6 +26,10 @@ class BasicActionTheory:
 
     initial_axioms: List[Formula] = field(default_factory=list)
     state_constraints: List[Formula] = field(default_factory=list)
+    # Typing axioms (``F(x) -> t(x)``, inclusion and disjointness of types),
+    # uniform in ``s``: part of the encoding of a typed input, kept apart from
+    # the initial axioms and the state constraints. Optional.
+    typing_axioms: List[Formula] = field(default_factory=list)
 
     precondition_axioms: Dict[str, ActionPreconditionAxiom] = field(default_factory=dict)
     successor_state_axioms: Dict[str, SuccessorStateAxiom] = field(default_factory=dict)
@@ -34,6 +39,15 @@ class BasicActionTheory:
     # operations synthesize them and then derive successor state axioms (Reiter).
     effect_axioms: List[EffectAxiom] = field(default_factory=list)
     functional_effect_axioms: List[FunctionalEffectAxiom] = field(default_factory=list)
+
+    # The declared vocabulary besides actions and fluents, as written in the
+    # input: sorts (by name), the sort of a parameter written without one, rigid
+    # predicates and object constants. Optional: a theory built in code may leave
+    # them empty, and then they are found from the axioms where needed.
+    sorts: Dict[str, Sort] = field(default_factory=dict)
+    default_sort: Optional[Sort] = None
+    predicates: Dict[str, Tuple[Sort, ...]] = field(default_factory=dict)
+    constants: Dict[str, Const] = field(default_factory=dict)
 
     def get_precondition_axiom(self, action_name: str) -> ActionPreconditionAxiom:
         return self.precondition_axioms[action_name]
@@ -73,6 +87,9 @@ class BasicActionTheory:
 
     def add_state_constraint(self, formula: Formula) -> None:
         self.state_constraints.append(formula)
+
+    def add_typing_axiom(self, formula: Formula) -> None:
+        self.typing_axioms.append(formula)
 
     def add_precondition_axiom(self, axiom: ActionPreconditionAxiom) -> None:
         action_name = axiom.action.name

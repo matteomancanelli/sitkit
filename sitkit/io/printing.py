@@ -9,7 +9,8 @@ from sitkit.golog.programs import *
 
 __all__ = [
     "pp_term", "pp_binder", "pp_formula", "pp_program", "pp_action_pattern",
-    "pp_predicate_fluent_pattern", "pp_precondition_axiom",
+    "pp_predicate_fluent_pattern", "pp_precondition_axiom", "pp_agent_precondition_axiom",
+    "pp_mapping",
     "pp_successor_state_axiom", "pp_functional_successor_state_axiom",
     "pp_effect_axiom", "pp_functional_effect_axiom", "pp_bat", "pp"
 ]
@@ -91,22 +92,43 @@ def pp_formula(formula: Formula, default_sort: Sort | None = None) -> str:
     raise TypeError(type(formula))
 
 
-def pp_program(program: Program) -> str:
+def _open_pick(program: Program) -> bool:
+    """Whether the text of ``program`` ends inside the body of a pick, which
+    would swallow what follows it."""
+    if isinstance(program, Pick):
+        return True
+    if isinstance(program, Seq):
+        return _open_pick(program.second)
+    return False
+
+
+def pp_program(program: Program, default_sort: Sort | None = None) -> str:
+    """A program in the surface syntax. With a ``default_sort``, binders of other
+    sorts are annotated (see :func:`pp_binder`), so the text parses back."""
+    ds = default_sort
     if isinstance(program, Nil):
         return "nil"
     if isinstance(program, PrimAction):
         return f"{program.name}({', '.join(pp_term(arg) for arg in program.args)})"
     if isinstance(program, TestFormula):
-        return f"{pp_formula(program.condition)}?"
+        return f"{pp_formula(program.condition, ds)}?"
     if isinstance(program, Seq):
-        return f"{pp_program(program.first)} ; {pp_program(program.second)}"
+        first = pp_program(program.first, ds)
+        if _open_pick(program.first):
+            # A pick extends as far as possible: keep it to the first part.
+            first = f"({first})"
+        return f"{first} ; {pp_program(program.second, ds)}"
     if isinstance(program, Choice):
-        return f"({pp_program(program.left)} | {pp_program(program.right)})"
+        left = pp_program(program.left, ds)
+        if _open_pick(program.left):
+            left = f"({left})"
+        return f"({left} | {pp_program(program.right, ds)})"
     if isinstance(program, IfThenElse):
-        return (f"if {pp_formula(program.condition)} then {pp_program(program.then_branch)} "
-                f"else {pp_program(program.else_branch)} endif")
+        return (f"if {pp_formula(program.condition, ds)} then {pp_program(program.then_branch, ds)} "
+                f"else {pp_program(program.else_branch, ds)} endif")
     if isinstance(program, Pick):
-        return f"pi {', '.join(v.name for v in program.vars)}. {pp_program(program.body)}"
+        binders = ', '.join(pp_binder(v, ds) if ds is not None else v.name for v in program.vars)
+        return f"pi {binders}. {pp_program(program.body, ds)}"
     if isinstance(program, Star):
         raise NotImplementedError("iteration (Star) is unsupported")
     raise TypeError(type(program))
@@ -121,6 +143,9 @@ def pp_predicate_fluent_pattern(pattern: PredicateFluentPattern) -> str:
 
 def pp_precondition_axiom(axiom: ActionPreconditionAxiom) -> str:
     return f"Poss({pp_action_pattern(axiom.action)}, {pp_term(axiom.situation)}) <-> {pp_formula(axiom.rhs)}"
+
+def pp_agent_precondition_axiom(axiom: AgentPreconditionAxiom) -> str:
+    return f"Poss_ag({pp_action_pattern(axiom.action)}, {pp_term(axiom.situation)}) <-> {pp_formula(axiom.rhs)}"
 
 def pp_successor_state_axiom(axiom: SuccessorStateAxiom) -> str:
     return f"{pp_formula(axiom.lhs())} <-> {pp_formula(axiom.rhs)}"
@@ -139,10 +164,27 @@ def pp_bat(theory: BasicActionTheory) -> str:
     res = "Initial Theory: \n"
     for formula in theory.initial_axioms:
         res += pp_formula(formula) + "\n"
+
+    typing = getattr(theory, "typing_axioms", [])
+    if typing:
+        res += "\nTyping Axioms: \n"
+        for formula in typing:
+            res += pp_formula(formula) + "\n"
     
+    reactions = getattr(theory, "reactions", {})
+    if reactions:
+        res += "\nReactions: \n"
+        for name, consts in reactions.items():
+            res += f"{name}: {', '.join(c.name for c in consts)}\n"
+
     res += "\nAction Precondition Axioms: \n"
     for axiom in theory.precondition_axioms.values():
         res += pp_precondition_axiom(axiom) + "\n"
+
+    if reactions:
+        res += "\nAgent Precondition Axioms: \n"
+        for axiom in theory.agent_precondition_axioms.values():
+            res += pp_agent_precondition_axiom(axiom) + "\n"
 
     if theory.effect_axioms or theory.functional_effect_axioms:
         res += "\nEffect Axioms: \n"
@@ -157,6 +199,42 @@ def pp_bat(theory: BasicActionTheory) -> str:
     for axiom in theory.functional_ssas.values():
         res += pp_functional_successor_state_axiom(axiom) + "\n"
     return res
+
+
+def _pp_head(name: str, params) -> str:
+    return f"{name}({', '.join(v.name for v in params)})"
+
+
+def pp_mapping(mapping, high: BasicActionTheory | None = None) -> str:
+    """A refinement mapping, one line per image: ``m(A(x)) = ...`` for an action
+    with one image, ``m_a(A(x))`` and ``m_s(A(x, r))`` for agent and system
+    images, ``m(F(x)) = ...`` for a fluent. With the HL theory ``high`` (and the LL
+    theory ``low``), the HL symbols without an entry are listed too, as implicit
+    identities: they denote the LL symbol with the same name."""
+    lines = []
+    for name, entry in mapping.actions.items():
+        lines.append(f"m({_pp_head(name, entry.params)}) = {pp_program(entry.program)}")
+    for name, entry in mapping.agent_actions.items():
+        lines.append(f"m_a({_pp_head(name, entry.params)}) = {pp_program(entry.program)}")
+        images = mapping.system_actions.get(name)
+        if isinstance(images, dict):
+            for reaction, image in images.items():
+                head = _pp_head(name, (*image.params, Var(reaction, Sort("Reaction"))))
+                lines.append(f"m_s({head}) = {pp_program(image.program)}")
+        elif images is not None:
+            lines.append(f"m_s({_pp_head(name, images.params)}) = {pp_program(images.program)}")
+    for name, entry in mapping.fluents.items():
+        lines.append(f"m({_pp_head(name, entry.params)}) = {pp_formula(entry.formula)}")
+    if high is not None:
+        for name, symbol in high.actions.items():
+            if name not in mapping.actions and name not in mapping.agent_actions:
+                params = tuple(Var(f"x{i + 1}", s) for i, s in enumerate(symbol.arg_sorts))
+                lines.append(f"m({_pp_head(name, params)}) = {_pp_head(name, params)}   (implicit)")
+        for name, symbol in high.fluents.items():
+            if name not in mapping.fluents:
+                params = tuple(Var(f"x{i + 1}", s) for i, s in enumerate(symbol.arg_sorts))
+                lines.append(f"m({_pp_head(name, params)}) = {_pp_head(name, params)}   (implicit)")
+    return "\n".join(lines) + ("\n" if lines else "")
 
 
 def pp(object) -> str:

@@ -47,15 +47,35 @@ class Signature:
         predicates: Dict[str, Tuple[Sort, ...]] | None = None,
         constants: Dict[str, Const] | None = None,
         situation_vars: frozenset[str] | None = None,
+        agent: bool = False,
     ) -> "Signature":
+        """The signature of ``theory``.
+
+        Sorts, the default sort, rigid predicates and constants not given here
+        are taken from the vocabulary the theory declares, if any. For a
+        nondeterministic theory, the sort ``Reaction`` and the reaction constants
+        are added; with ``agent=True`` they are not, and an action with reactions
+        has the arity of the agent action, without the reaction (the signature
+        of programs over agent actions)."""
+        sorts = dict(theory.sorts if sorts is None else sorts)
+        constants = dict(theory.constants if constants is None else constants)
+        actions = dict(theory.actions)
+        reactions = getattr(theory, "reactions", {})
+        if reactions and not agent:
+            from sitkit.sitcalc.ndbat import REACTION
+            sorts[REACTION.name] = REACTION
+            constants.update(theory.reaction_constants())
+        if reactions and agent:
+            for name in reactions:
+                actions[name] = ActionSymbol(name, theory.agent_arg_sorts(name))
         return cls(
-            sorts=dict(sorts or {}),
-            default_sort=default_sort,
-            actions=dict(theory.actions),
+            sorts=sorts,
+            default_sort=theory.default_sort if default_sort is None else default_sort,
+            actions=actions,
             fluents=dict(theory.fluents),
             functional_fluents=dict(theory.functional_fluents),
-            predicates=dict(predicates or {}),
-            constants=dict(constants or {}),
+            predicates=dict(theory.predicates if predicates is None else predicates),
+            constants=constants,
             situation_vars=situation_vars or frozenset({"s"}),
         )
 

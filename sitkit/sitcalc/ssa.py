@@ -17,6 +17,29 @@ __all__ = [
 ]
 
 
+def _renaming(own, target, others: set) -> dict:
+    """The substitution that renames an effect axiom's fluent arguments ``own`` to
+    the shared parameters ``target``. Any other variable of the axiom (in
+    ``others``) that equals one of ``target`` is first renamed apart: otherwise it
+    would be captured, e.g. the action parameter ``to`` of ``transport(b, from, to)``
+    when the argument ``from`` of ``At(b, from)`` is renamed to ``to``."""
+    renaming = {p: q for p, q in zip(own, target) if p != q}
+    avoid = set(own) | set(target) | set(others)
+    for v in sorted(set(others) - set(own), key=lambda x: x.name):
+        if v in target:
+            fresh = fresh_var_like(v, avoid)
+            avoid.add(fresh)
+            renaming[v] = fresh
+    return renaming
+
+
+def _effect_vars(eff, extra_terms=()) -> set:
+    found: set = set()
+    for arg in (*eff.action.params, *extra_terms):
+        found |= free_object_vars_term(arg)
+    return found | free_object_vars(eff.condition)
+
+
 def from_effect_to_ssa(effect_axioms: Tuple[EffectAxiom, ...]) -> Tuple[SuccessorStateAxiom, ...]:
     if not effect_axioms:
         return ()
@@ -40,7 +63,7 @@ def from_effect_to_ssa(effect_axioms: Tuple[EffectAxiom, ...]) -> Tuple[Successo
             # Different effect axioms for the same fluent may name the fluent's
             # arguments differently; rename them to the shared SSA parameters so
             # the disjuncts are written over a common vocabulary.
-            renaming = {p: q for p, q in zip(eff.fluent.params, fluent_params) if p != q}
+            renaming = _renaming(eff.fluent.params, fluent_params, _effect_vars(eff))
             action_args = tuple(subst_term(a, renaming) for a in eff.action.params)
             condition = subst_formula(eff.condition, renaming)
 
@@ -151,7 +174,8 @@ def from_functional_effect_to_ssa(
 
         disjuncts = []
         for eff in effects:
-            renaming = {p: q for p, q in zip(eff.fluent.params, params) if p != q}
+            others = _effect_vars(eff, (eff.value,)) - {eff.fluent.result_var}
+            renaming = _renaming(eff.fluent.params, (*params, y), others)
             if eff.fluent.result_var != y:
                 renaming[eff.fluent.result_var] = y
             action_args = tuple(subst_term(a, renaming) for a in eff.action.params)

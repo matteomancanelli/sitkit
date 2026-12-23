@@ -26,7 +26,7 @@ from sitkit.sitcalc.terms import Term
 from sitkit.golog.programs import (
     Program, Nil, PrimAction, TestFormula, Seq, Choice, Pick, if_then, if_then_else,
 )
-from .lexer import ParseError, tokenize, is_identifier
+from .lexer import ParseError, is_identifier
 from .signature import Signature
 from .formula_parser import _Parser
 
@@ -56,7 +56,7 @@ class _ProgramParser(_Parser):
     def parse_primary_program(self) -> Program:
         tok = self.peek()
         if tok in ("while", "*"):
-            raise ParseError("iteration (while / *) is unsupported")
+            raise self.error("iteration (while / *) is unsupported")
         if tok == "nil":
             self.eat()
             return Nil()
@@ -107,7 +107,7 @@ class _ProgramParser(_Parser):
             prog = self.parse_program()
             self.eat(")")
             if self.peek() == "?":
-                raise ParseError("backtrack: parenthesized test, not program")
+                raise self.error("backtrack: parenthesized test, not program")
             return prog
         except ParseError:
             self.pos = save
@@ -125,8 +125,8 @@ class _ProgramParser(_Parser):
 
 
 def parse_program(text: str, signature: Signature, var_env: Dict[str, Term] | None = None) -> Program:
-    parser = _ProgramParser(tokenize(text), signature, var_env or {})
+    parser = _ProgramParser.of(text, signature, var_env)
     result = parser.parse_program()
     if parser.peek() is not None:
-        raise ParseError(f"Unexpected trailing token: {parser.peek()!r}")
+        raise parser.error(f"Unexpected trailing token: {parser.peek()!r}")
     return result

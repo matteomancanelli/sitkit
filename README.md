@@ -157,6 +157,40 @@ rejected.
 built or transformed in code can be saved and loaded again. The round trip is
 semantic: successor state axioms are re-derived on load.
 
+**Errors.** A malformed file raises `LoadError`, whose message starts with the
+file, line and column, and the field (`effects[2].condition`); in a formula or a
+program, the position is that of the token where the error was found. The
+attributes `file`, `line`, `column`, `field` and `message` give the parts.
+`load_theory(path, strict=True)` also rejects unknown keys.
+
+### Nondeterministic theories
+
+In a nondeterministic theory (NDBAT) the agent chooses an action and the
+environment chooses its *reaction*. An action with `reactions` has an explicit
+last parameter of the reserved sort `Reaction`; its precondition is that of the
+system action `A(x, e)`, and `agent_preconditions` gives the agent precondition
+`Poss_ag(A(x))`, which cannot mention `e`:
+
+```yaml
+actions:
+  - { name: push, params: [d, e:Reaction], reactions: [ok, jam] }
+preconditions:
+  push: ~Open(d) & ~Jammed(d)
+agent_preconditions:
+  push: ~Open(d) & ~Jammed(d)
+effects:
+  - { action: push, fluent: Open(d),   condition: e = ok }
+  - { action: push, fluent: Jammed(d), condition: e = jam }
+```
+
+The loader returns a `NondeterministicActionTheory`
+(`sitkit.sitcalc.ndbat`) and adds the guard `e = ok | e = jam` to the
+precondition, as its first conjunct; writing that guard by hand is an error. The
+printer shows the whole axiom, the serializer leaves the guard out. An NDBAT is a
+BAT over its system actions, so regression and the SMT layer work on it
+unchanged; a theory without reactions loads as a plain `BasicActionTheory`. See
+`examples/yaml/jam_ll.yaml`.
+
 ## Refinement mappings
 
 A refinement mapping relates a high-level (HL) theory to a low-level (LL) one: it
@@ -172,6 +206,32 @@ mapping = load_mapping(
      "fluents": {"Accessible(x)": "Open(x)"}},
     theory)                       # bodies are parsed over the LL theory
 ```
+
+Given the HL theory, `load_mapping(block, theory, high=hl_theory, strict=True)`
+takes the sorts of each head from the HL symbol, checks the arity and sorts of the
+bodies, and requires an entry for every HL symbol that has no LL symbol with the
+same name and sorts. The application of a mapping is simultaneous, so HL and LL
+symbols may share a name.
+
+When an HL action, or an LL action in its refinement, has reactions, the HL
+action has two images: `agent_actions` maps `A(x)` to a program over LL agent
+actions (written without the reaction), and `system_actions` maps it to a program
+over LL system actions, one per HL reaction if the HL action has reactions:
+
+```yaml
+agent_actions:
+  open(d): push(d); (Jammed(d)?; kick(d) | Open(d)?)
+  try(d): push(d)
+system_actions:
+  open(d): pi e:Reaction. push(d, e); (e = jam?; kick(d) | e = ok?)
+  try(d): { ok: "push(d, ok)", jam: "push(d, jam)" }
+```
+
+`map_agent_action` and `map_system_action` apply them; `compose` does not support
+them. `sitkit.io.printing.pp_mapping` prints a mapping (with the HL theory, also
+the HL symbols mapped to themselves), and `sitkit.io.serialize.dump_mapping`
+writes it in the format above. See `examples/yaml/jam_hl.yaml` and
+`examples/yaml/jam_mapping.yaml`.
 
 `Verifier(theory, mapping)` adds the mapping axioms `F(x) <-> m(F(x))` to the
 background theory. `sitkit.golog.determinize` turns a nondeterministic
@@ -199,6 +259,67 @@ apply(task.actions[("go", "a", "b")], task.initial)   # STRIPS successor, or Non
 `apply` is a set-based STRIPS interpreter, independent of the BAT, useful as an
 oracle.
 
+### Lifted PDDL
+
+`sitkit.pddl.lifted` reads a domain without grounding it, and
+`sitkit.pddl.theory.domain_to_theory` turns it into a BAT, or an NDBAT when an
+action has `oneof`. Errors carry the file, line and column of the offending
+token.
+
+```python
+from sitkit.pddl.lifted import read_domain, read_problem
+from sitkit.pddl.theory import domain_to_theory
+
+domain = read_domain("examples/pddl/jam_ll.pddl")
+theory = domain_to_theory(domain)     # push(d, e) with reactions r1 and r2
+```
+
+- **Accepted:** `:strips`, `:typing`, `:negative-preconditions`, `:equality`,
+  `:conditional-effects` (`forall` and `when` in effects, with quantifier-free
+  conditions, evaluated before the action) and `:non-deterministic` (one
+  `oneof` at the top level of an effect: one reaction `r1 ... rk` per branch).
+  Preconditions are conjunctions of literals and equalities.
+- **Rejected, with a message:** `either`, `or`/`imply`/`exists`/`forall` in
+  preconditions, numeric fluents, derived predicates, durative actions, HTN
+  sections, nested `oneof` or `when`, two `oneof` in one action, malformed typed
+  lists such as `?r -room`.
+- **Names** are matched without case but keep their spelling; hyphens become
+  underscores.
+- **Types and sorts:** each connected component of the type graph is one sort
+  (`sitkit.pddl.types.type_components`, which also accepts links between the
+  types of two domains). Inside a sort, the types that are not the whole sort are
+  rigid unary predicates: a parameter of such a type adds a guard to the
+  precondition. Untyped domains have the single sort `Object`. For two levels
+  that share sorts, pass the other domain as `partners` and `universe=False` for
+  the level whose objects are some of the other's: a domain that lacks some type
+  of a sort describes only part of it, and a type the two share is one predicate.
+- **Typing axioms** (inclusion and disjointness of types, `P(x) -> t(x)` for the
+  arguments of predicates) go to the theory's `typing_axioms`, YAML key
+  `typing`, apart from the initial axioms.
+- **Semantics:** predicates no action changes are rigid (unless named in
+  `fluents`, which also accepts types); an atom both added and deleted is added;
+  `:constants` are object constants; problem objects are not part of the theory.
+
+`sitkit.sitcalc.finite.holds` evaluates a formula in one finite state (objects by
+sort and true atoms), without a solver; `sitkit.pddl.theory.initial_state` gives
+that state for a problem, in the names of the translation.
+
+### Text mappings
+
+`sitkit.io.text_mapping` reads the text notation of refinement mappings
+(`m(A(x)) = ...` in sections `Types`, `Predicates` and `Actions`, with `ma(...)`
+and `ms(...)` for agent and system programs) into the data of a YAML mapping
+block, with positions, so that `load_mapping` checks it and points into the text
+file. See `examples/pddl/jam_mapping.txt`.
+
+### Comparing two inputs
+
+`sitkit.compare.compare_theories(a, b)` checks that two theories have the same
+signature and equivalent axioms; `compare_mappings` checks that two mappings
+give equivalent fluent images and equivalent regressions through their
+programs. Both use Z3 and count an unknown answer as a difference; reactions
+may be renamed (`reactions={"ok": "r1"}`).
+
 ## Package layout
 
 Packages do not re-export names: import each name from the module that defines
@@ -216,6 +337,8 @@ sitkit/
     symbols.py            signature symbols: actions, predicate and functional fluents
     axioms.py             precondition, successor state and effect axioms
     theory.py             BasicActionTheory: the container of a BAT
+    ndbat.py              NondeterministicActionTheory: reactions and agent
+                          preconditions
     validation/           sort, arity, free-variable and coverage checks of terms,
                           formulas, axioms and a BAT
     ssa.py                successor state axioms from effect axioms (Reiter),
@@ -229,6 +352,7 @@ sitkit/
     instantiate.py        instantiate an axiom at an action and a situation
     traversal.py          shared child traversals of terms and formulas
     metrics.py            size: number of nodes of terms, formulas and BATs
+    finite.py             truth of a formula in one finite state
   golog/
     programs.py           program syntax: nil, primitive actions, tests, sequence,
                           nondeterministic branch and pick, iteration (syntax only),
@@ -255,18 +379,26 @@ sitkit/
       signature.py        symbol resolution from a theory's signature
       formula_parser.py   formulas, terms and symbol heads
       program_parser.py   iteration-free Golog programs
-    printing.py           pretty-printing of every syntax node and of a BAT; the
-                          output is valid input syntax
-    loader.py             YAML -> validated BAT or refinement mapping
-    serialize.py          BAT -> YAML (the inverse of the loader)
+    printing.py           pretty-printing of every syntax node, of a BAT and of a
+                          mapping; the output is valid input syntax
+    located.py            YAML with the line and column of every value
+    text_mapping.py       text notation of refinement mappings -> mapping data
+    loader.py             YAML -> validated BAT, NDBAT or refinement mapping
+    serialize.py          BAT, NDBAT or mapping -> YAML (the inverse of the loader)
   pddl/
-    reader.py             typed STRIPS PDDL: domains and problems
+    reader.py             typed STRIPS PDDL: domains and problems, for grounding
     grounding.py          a domain/problem pair -> propositional BAT; a set-based
                           STRIPS interpreter
+    lifted.py             lifted PDDL with positions: conditional effects, oneof
+    types.py              PDDL types -> sorts (connected components)
+    theory.py             a lifted domain -> BAT or NDBAT
+  compare.py            same signature, equivalent axioms and regressions
 examples/
   door.py               a BAT built in code; regression through a program
-  yaml/                 door, travel (accommodation) and nondet theories
-  pddl/                 a small typed STRIPS domain and problem
+  yaml/                 door, travel (accommodation) and nondet theories; jam
+                        (an NDBAT, a high-level theory and a mapping)
+  pddl/                 a small typed STRIPS domain and problem; jam in PDDL
+                        with oneof, and its mapping in text
 tests/                  pytest suite
 ```
 
@@ -293,7 +425,7 @@ tests/                  pytest suite
 pytest
 ```
 
-The suite has 192 tests.
+The suite has 324 tests.
 
 ## Citing
 

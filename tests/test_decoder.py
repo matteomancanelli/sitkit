@@ -80,6 +80,13 @@ def test_roundtrip_quantifiers(coder):
     assert_roundtrip(coder, Exists((x,), And((supp("P", x), supp("Q", x)))))
 
 
+def test_roundtrip_quantifier_over_variables_of_different_sorts(coder):
+    # Z3's de Bruijn index 0 is the *last* binder. Decoding ``exists x, p`` used to
+    # swap the two variables in the body: ``P(p) & p > ...`` with ``p`` an Object,
+    # which could not even be encoded again (z3 "Sort mismatch").
+    assert_roundtrip(coder, Exists((x, p), And((supp("P", x), Comparison(">", p, rb(x, c))))))
+
+
 def test_roundtrip_predicate_vs_fluent(coder):
     # "P" is a declared fluent -> SuppressedPredicateFluent; "Rigid" is not.
     enc, dec, ver = coder

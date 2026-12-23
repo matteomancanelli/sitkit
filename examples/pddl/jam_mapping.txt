@@ -1,0 +1,8 @@
+Mapping of the door that may jam (examples/yaml/jam_mapping.yaml), in text.
+
+Actions
+ma(open(d)) = push(d); (Jammed(d)?; kick(d) | Open(d)?)
+ms(open(d)) = \pi e. push(d, e); (e = r2?; kick(d) | e = r1?)
+ma(try(d)) = push(d)
+ms(try(d), r1) = push(d, r1)
+ms(try(d), r2) = push(d, r2)

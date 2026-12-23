@@ -27,7 +27,7 @@ from sitkit.sitcalc.formulas import (
     Formula, Top, Bottom, Predicate, SuppressedPredicateFluent, PredicateFluent,
     Poss, Eq, Comparison, Not, And, Or, Implies, Iff, Forall, Exists,
 )
-from .lexer import ParseError, tokenize, is_identifier, is_integer
+from .lexer import ParseError, tokenize_spans, is_identifier, is_integer
 from .signature import Signature
 
 __all__ = ["parse_formula", "parse_term", "parse_head"]
@@ -40,11 +40,28 @@ _KEYWORDS_NOT_NAMES = {
 
 
 class _Parser:
-    def __init__(self, tokens: list[str], signature: Signature, var_env: Dict[str, Term]):
+    def __init__(self, tokens: list[str], signature: Signature, var_env: Dict[str, Term],
+                 offsets: list[int] | None = None, length: int | None = None):
         self.tokens = tokens
         self.pos = 0
         self.sig = signature
         self.env = dict(var_env)
+        self.offsets = offsets
+        self.length = length
+
+    @classmethod
+    def of(cls, text: str, signature: Signature, var_env: Dict[str, Term] | None = None):
+        spans = tokenize_spans(text)
+        return cls([t for t, _ in spans], signature, var_env or {},
+                   [o for _, o in spans], len(text.rstrip()))
+
+    def error(self, message: str, index: int | None = None) -> ParseError:
+        """A :class:`ParseError` located at token ``index`` (default: the next one)."""
+        index = self.pos if index is None else index
+        offset = None
+        if self.offsets is not None:
+            offset = self.offsets[index] if index < len(self.offsets) else self.length
+        return ParseError(message, offset)
 
     def peek(self, ahead: int = 0) -> str | None:
         i = self.pos + ahead
@@ -53,9 +70,9 @@ class _Parser:
     def eat(self, expected: str | None = None) -> str:
         tok = self.peek()
         if tok is None:
-            raise ParseError("Unexpected end of input")
+            raise self.error("Unexpected end of input")
         if expected is not None and tok != expected:
-            raise ParseError(f"Expected {expected!r}, got {tok!r}")
+            raise self.error(f"Expected {expected!r}, got {tok!r}")
         self.pos += 1
         return tok
 
@@ -68,7 +85,7 @@ class _Parser:
     def eat_name(self) -> str:
         tok = self.peek()
         if tok is None or not is_identifier(tok):
-            raise ParseError(f"Expected an identifier, got {tok!r}")
+            raise self.error(f"Expected an identifier, got {tok!r}")
         self.pos += 1
         return tok
 
@@ -77,7 +94,7 @@ class _Parser:
             return self.sig.sorts[name]
         if name == NUMBER.name:
             return NUMBER
-        raise ParseError(f"Unknown sort: {name!r}")
+        raise self.error(f"Unknown sort: {name!r}", self.pos - 1)
 
     def parse_formula(self) -> Formula:
         return self.parse_iff()
@@ -138,7 +155,7 @@ class _Parser:
             inner = self.parse_formula()
             self.eat(")")
             if self.peek() in _RELOPS:
-                raise ParseError("backtrack: parenthesized term, not formula")
+                raise self.error("backtrack: parenthesized term, not formula")
             return inner
         except ParseError:
             self.pos = save
@@ -172,7 +189,8 @@ class _Parser:
         elif self.sig.default_sort is not None:
             sort = self.sig.default_sort
         else:
-            raise ParseError(f"No sort for bound variable {name!r} (annotate as {name}:Sort)")
+            raise self.error(f"No sort for bound variable {name!r} (annotate as {name}:Sort)",
+                             self.pos - 1)
         return Var(name, sort)
 
     def parse_poss(self) -> Poss:
@@ -194,7 +212,7 @@ class _Parser:
         left = self.parse_term()
         op = self.peek()
         if op not in _RELOPS:
-            raise ParseError(f"Expected a relational operator, got {op!r}")
+            raise self.error(f"Expected a relational operator, got {op!r}")
         self.eat()
         right = self.parse_term()
         if op == "=":
@@ -224,7 +242,7 @@ class _Parser:
     def parse_primary_term(self) -> Term:
         tok = self.peek()
         if tok is None:
-            raise ParseError("Unexpected end of input while parsing a term")
+            raise self.error("Unexpected end of input while parsing a term")
         if tok == "(":
             self.eat("(")
             inner = self.parse_term()
@@ -236,14 +254,15 @@ class _Parser:
         if tok == "do":
             return self.parse_situation_term()
         if not is_identifier(tok) or tok in _KEYWORDS_NOT_NAMES:
-            raise ParseError(f"Unexpected token in term: {tok!r}")
+            raise self.error(f"Unexpected token in term: {tok!r}")
+        start = self.pos
         name = self.eat_name()
         if self.peek() == "(":
             args = self.parse_arg_list()
-            return self.build_applied_term(name, args)
+            return self.build_applied_term(name, args, start)
         return self.build_atomic_term(name)
 
-    def build_applied_term(self, name: str, args: Tuple[Term, ...]) -> Term:
+    def build_applied_term(self, name: str, args: Tuple[Term, ...], start: int | None = None) -> Term:
         kind = self.sig.kind(name)
         if kind == "action":
             return ActionConst(name, args)
@@ -253,8 +272,8 @@ class _Parser:
                 return FunctionalFluentTerm(name, args[:-1], args[-1], sym.result_sort)
             return SuppressedFunctionalFluent(name, args, sym.result_sort)
         if kind in ("fluent", "predicate"):
-            raise ParseError(f"{name!r} is a formula (fluent/predicate), not a term")
-        raise ParseError(f"Unknown function symbol {name!r}")
+            raise self.error(f"{name!r} is a formula (fluent/predicate), not a term", start)
+        raise self.error(f"Unknown function symbol {name!r}", start)
 
     def build_atomic_term(self, name: str) -> Term:
         if name == "S0":
@@ -265,7 +284,8 @@ class _Parser:
             return self.sig.constants[name]
         if self.sig.is_situation_var(name):
             return SituationVar(name)
-        raise ParseError(f"Unknown symbol {name!r} (not a bound variable, constant, or situation)")
+        raise self.error(f"Unknown symbol {name!r} (not a bound variable, constant, or situation)",
+                         self.pos - 1)
 
     def parse_arg_list(self) -> Tuple[Term, ...]:
         self.eat("(")
@@ -304,18 +324,18 @@ class _Parser:
 
 
 def parse_formula(text: str, signature: Signature, var_env: Dict[str, Term] | None = None) -> Formula:
-    parser = _Parser(tokenize(text), signature, var_env or {})
+    parser = _Parser.of(text, signature, var_env)
     result = parser.parse_formula()
     if parser.peek() is not None:
-        raise ParseError(f"Unexpected trailing token: {parser.peek()!r}")
+        raise parser.error(f"Unexpected trailing token: {parser.peek()!r}")
     return result
 
 
 def parse_term(text: str, signature: Signature, var_env: Dict[str, Term] | None = None) -> Term:
-    parser = _Parser(tokenize(text), signature, var_env or {})
+    parser = _Parser.of(text, signature, var_env)
     result = parser.parse_term()
     if parser.peek() is not None:
-        raise ParseError(f"Unexpected trailing token: {parser.peek()!r}")
+        raise parser.error(f"Unexpected trailing token: {parser.peek()!r}")
     return result
 
 
@@ -324,7 +344,7 @@ def parse_head(text: str, signature: Signature) -> Tuple[str, Tuple[Var, ...]]:
 
     Returns the name and the parameters, with their sorts resolved as for
     quantifier binders. Used for the heads of mapping entries."""
-    parser = _Parser(tokenize(text), signature, {})
+    parser = _Parser.of(text, signature)
     name = parser.eat_name()
     params: Tuple[Var, ...] = ()
     if parser.match("("):
@@ -332,5 +352,5 @@ def parse_head(text: str, signature: Signature) -> Tuple[str, Tuple[Var, ...]]:
             params = tuple(parser.parse_binder_list())
         parser.eat(")")
     if parser.peek() is not None:
-        raise ParseError(f"Unexpected trailing token in head {text!r}: {parser.peek()!r}")
+        raise parser.error(f"Unexpected trailing token in head {text!r}: {parser.peek()!r}")
     return name, params

@@ -1,0 +1,25 @@
+# Two high-level views of jam_ll.yaml: `open` always opens the door (pushing,
+# and kicking if it jams); `try` opens it or jams it, like push.
+
+theory: jam_hl
+sorts: [Door]
+
+actions:
+  - { name: open, params: [d] }
+  - { name: try,  params: [d, e:Reaction], reactions: [ok, jam] }
+
+fluents:
+  - { name: Open,   params: [d] }
+  - { name: Jammed, params: [d] }
+
+preconditions:
+  open: ~Open(d) & ~Jammed(d)
+  try:  ~Open(d) & ~Jammed(d)
+
+agent_preconditions:
+  try: ~Open(d) & ~Jammed(d)
+
+effects:
+  - { action: open, fluent: Open(d) }
+  - { action: try,  fluent: Open(d),   condition: e = ok }
+  - { action: try,  fluent: Jammed(d), condition: e = jam }

@@ -3,6 +3,39 @@
 All notable changes to SitKit are listed here. Versions follow
 [semantic versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- Nondeterministic theories (`sitkit.sitcalc.ndbat`): actions with reactions, agent preconditions (`AgentPreconditionAxiom`), loaded from YAML (`reactions`, `agent_preconditions`) with the guard on the reactions added to the precondition; printing and serialization.
+- Refinement mappings with agent and system images (`agent_actions`, `system_actions`, `map_agent_action`, `map_system_action`); `load_mapping(high=..., strict=...)` takes head sorts from the high-level theory and checks arities, sorts and coverage; `pp_mapping`, `mapping_to_dict`, `dump_mapping`.
+- Error positions: `LoadError` has `file`, `line`, `column` and `field`, `ParseError` has `offset`; `sitkit.io.located` reads YAML with positions. `load_theory(strict=True)` rejects unknown keys.
+- `BasicActionTheory` records the declared `sorts`, `default_sort`, rigid `predicates` and `constants` (optional fields); `Signature.from_theory` uses them, and `agent=True` gives the agent arity of actions with reactions.
+- `pp_program(program, default_sort)` annotates the sorts of picked variables.
+- Lifted PDDL (`sitkit.pddl.lifted`, `sitkit.pddl.types`, `sitkit.pddl.theory`): domains and problems read with positions and case-preserving names, conditional effects (`forall`, `when`) and `oneof`; types to sorts by connected components, with type predicates and guards, also across two levels (`partners`, `universe`); translation into a BAT or an NDBAT; `initial_state` of a problem.
+- Typing axioms: `BasicActionTheory.typing_axioms`, YAML key `typing`, kept apart from the initial axioms; printed and serialized.
+- Text mappings (`sitkit.io.text_mapping`): the notation `m(A(x)) = ...`, with `ma`/`ms`, read into mapping data with positions; `Located` can carry positions for non-YAML sources.
+- `sitkit.compare`: compare two theories (signature, equivalent axioms) and two mappings (fluent images, regressions through the programs), with renamed reactions; an unknown answer is a difference.
+- `sitkit.sitcalc.finite.holds`: a formula in one finite state, without a solver.
+- Examples: the jam door in PDDL with `oneof`, and its mapping in text.
+
+### Changed
+
+- `load_mapping` uses the default sort declared by the low-level theory, when there is one, for variables written without a sort.
+- The serializer keeps the declared sorts, default sort, predicates and constants, so the dump of a loaded theory lists them as written.
+- `pp_program` puts a pick that ends the left side of a sequence or a choice in parentheses, so that the text parses back to the same program.
+- The loader reports a missing required key, a missing precondition, a malformed axiom or a validation error as `LoadError` with its position, instead of a `KeyError` or a `ValueError` after loading.
+
+### Fixed
+
+- Successor state axioms: deriving them from effect axioms that name the fluent's arguments differently could capture an action parameter (for `move(from, to)` with `+At(to)` and `-At(from)`, the deletion applied only when `from = to`). Also for functional fluents.
+- SMT decoder: a quantifier over several variables came back with its variables swapped in the body (Z3's de Bruijn index 0 is the last binder). With variables of different sorts the result could not be encoded again, so `Verifier.simplify_modulo` raised a Z3 "Sort mismatch".
+
+### Tests
+
+- Tests for lifted PDDL, types and sorts, conditional effects, `oneof`, typing axioms, text mappings, comparison and finite evaluation (`tests/test_pddl_lifted.py`), with the position of every error.
+- Tests for PDDL grounding: objects of subtypes, closed-world initial database, readable and prefixed ground names, name collisions, unknown requirements and fields, contradictory initial states, the grounding limit.
+
 ## [0.1.0] - 2026-12-15
 
 First release.
