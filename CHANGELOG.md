@@ -18,6 +18,8 @@ All notable changes to SitKit are listed here. Versions follow
 - `sitkit.compare`: compare two theories (signature, equivalent axioms) and two mappings (fluent images, regressions through the programs), with renamed reactions; an unknown answer is a difference.
 - `sitkit.sitcalc.finite.holds`: a formula in one finite state, without a solver.
 - Examples: the jam door in PDDL with `oneof`, and its mapping in text.
+- Instances and grounding (`sitkit.ground`): YAML instances (`objects`, `init`, `goal`, `hl_goal`) with positions in errors and `violated_axioms`; propositional formulas over ground atoms; `ground_theory` for BATs and NDBATs with conditional effects and an optional pruning by rigid unary conjuncts; `expand_program`, `expand_bindings` and `execute` for iteration-free programs. `sitkit.pddl.theory.problem_to_instance_data` turns a PDDL problem into an instance.
+- `sitkit.abstraction.warnings.mapping_warnings`: images of high-level fluents that can hold outside their high-level type.
 
 ### Changed
 
@@ -34,6 +36,7 @@ All notable changes to SitKit are listed here. Versions follow
 ### Tests
 
 - Tests for lifted PDDL, types and sorts, conditional effects, `oneof`, typing axioms, text mappings, comparison and finite evaluation (`tests/test_pddl_lifted.py`), with the position of every error.
+- Tests for instances, grounding and program branches, and for the mapping warnings (`tests/test_ground.py`).
 - Tests for PDDL grounding: objects of subtypes, closed-world initial database, readable and prefixed ground names, name collisions, unknown requirements and fields, contradictory initial states, the grounding limit.
 
 ## [0.1.0] - 2026-12-15

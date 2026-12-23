@@ -304,6 +304,36 @@ theory = domain_to_theory(domain)     # push(d, e) with reactions r1 and r2
 sort and true atoms), without a solver; `sitkit.pddl.theory.initial_state` gives
 that state for a problem, in the names of the translation.
 
+### Instances and grounding
+
+`sitkit.ground` takes a theory over the objects of one instance, without a
+solver. An instance lists the objects of each sort, the atoms true initially
+(closed world) and optional goals, in YAML:
+
+```yaml
+objects: {Board: [b1], Memory: [n1, n2]}
+init:
+  - AvailB(b1)
+  - AvailM(n1)
+  - Compat(b1, n1)
+goal: ~AvailM(n1)          # optional; hl_goal: a goal over a high-level theory
+```
+
+`load_instance(path, theory, high=...)` reads it, with positions in errors;
+`violated_axioms` lists the initial and typing axioms it violates;
+`sitkit.pddl.theory.problem_to_instance_data` turns a PDDL problem into one.
+`ground_theory(theory, instance)` gives the ground actions of a BAT or an NDBAT
+(one per reaction) with propositional preconditions and conditional effects
+(`sitkit.ground.props`); with `prune=True`, actions excluded by a rigid unary
+conjunct of their precondition are left out. `expand_program` gives the
+branches of an iteration-free program over the objects, binding picks lazily
+and cutting steps that can never run; `expand_bindings` does the same for
+every value of some parameters at once; `execute` runs a branch.
+
+`sitkit.abstraction.warnings.mapping_warnings(mapping, low, high)` warns when
+the image of a high-level fluent can hold outside the type its typing axiom
+gives it, under the low-level typing axioms (checked with Z3).
+
 ### Text mappings
 
 `sitkit.io.text_mapping` reads the text notation of refinement mappings
@@ -365,6 +395,12 @@ sitkit/
   abstraction/
     mapping.py            refinement mappings: map actions, formulas and programs;
                           composition
+    warnings.py           images that can hold outside their high-level type
+  ground/
+    instance.py           instances: objects, initial atoms, goals (YAML)
+    props.py              propositional formulas over ground atoms
+    theory.py             a BAT or NDBAT over the objects of an instance
+    programs.py           branches of an iteration-free program over the objects
   smt/
     encoder.py            formulas -> Z3: one uninterpreted sort per object sort,
                           Number as integers, actions as a datatype (unique names)

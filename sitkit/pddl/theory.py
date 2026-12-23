@@ -45,7 +45,8 @@ from sitkit.io.parsing.lexer import KEYWORDS
 from .lifted import LiftedDomain, LiftedProblem, PDDLInputError
 from .types import type_components
 
-__all__ = ["domain_to_theory", "domain_to_data", "identifier", "TypeInfo", "initial_state"]
+__all__ = ["domain_to_theory", "domain_to_data", "identifier", "TypeInfo", "initial_state",
+           "problem_to_instance_data"]
 
 _IDENT_OK = __import__("re").compile(r"[A-Za-z_][A-Za-z0-9_]*$")
 _RESERVED_VARS = set(KEYWORDS) | {"s", "S0"}
@@ -372,3 +373,67 @@ def initial_state(domain: LiftedDomain, problem: LiftedProblem, *, sorts: Option
     for pred, args in problem.init:
         atoms.add((identifier(domain.predicates[pred].name), *(names[a] for a in args)))
     return objects, atoms
+
+
+def problem_to_instance_data(domain: LiftedDomain, problem: LiftedProblem, *,
+                             sorts: Optional[Dict[str, str]] = None,
+                             partners: Iterable[LiftedDomain] = (), universe: bool = True,
+                             goal_key: str = "goal",
+                             object_names: Optional[Dict[str, str]] = None) -> Tuple[dict, Dict[str, str]]:
+    """The instance of ``problem``, as data for :func:`sitkit.ground.load_instance`
+    over the theory of :func:`domain_to_theory` (same ``sorts``, ``partners`` and
+    ``universe``), and the name of each object.
+
+    Objects get identifiers (hyphens become underscores; a name already used by
+    a symbol of the theory gets ``_``). The true atoms include the type
+    predicates; the goal, under ``goal_key``, is in the same names. The objects of
+    the domain's constants are the constants of the theory and are not listed.
+    ``object_names`` fixes the names of some objects (by key), e.g. those another
+    level gave them."""
+    sorts = sorts if sorts is not None else type_components(domain)
+    info = TypeInfo(domain, sorts, tuple(partners), universe)
+    names = _Names(domain, info)
+    taken = set(names.taken) | set(KEYWORDS) | {"s", "S0"}
+    fixed = dict(object_names or {})
+    object_names = {}
+    used = set(fixed.values())
+    for key, (spelling, _) in problem.objects.items():
+        if key in fixed:
+            object_names[key] = fixed[key]
+            continue
+        name = identifier(spelling)
+        while name in taken or name in used:
+            name += "_"
+        if not _IDENT_OK.match(name):
+            raise PDDLInputError(f"object {spelling} is not usable as a name in a theory", file=problem.file)
+        object_names[key] = name
+        used.add(name)
+    term_names = {**{k: names.const(k) for k in domain.constants}, **object_names}
+    objects: Dict[str, List[str]] = {}
+    atoms = set()
+    for key, (_, type_key) in {**domain.constants, **problem.objects}.items():
+        if key in problem.objects:
+            objects.setdefault(info.sort(type_key) if info.keys else "Object", []).append(term_names[key])
+        for t, pred in info.predicate.items():
+            if t == "object" or domain.subtype(type_key, t):
+                atoms.add((pred, term_names[key]))
+    for pred, args in problem.init:
+        atoms.add((identifier(domain.predicates[pred].name), *(term_names[a] for a in args)))
+
+    def go(f):
+        tag = f[0]
+        if tag == "atom":
+            return f"{names.pred(f[1])}({', '.join(term_names[a] for a in f[2])})"
+        if tag == "=":
+            return f"{term_names[f[1]]} = {term_names[f[2]]}"
+        if tag == "not":
+            return f"~({go(f[1])})"
+        parts = [go(p) for p in f[1]]
+        if not parts:
+            return "true" if tag == "and" else "false"
+        return "(" + (" & " if tag == "and" else " | ").join(parts) + ")"
+
+    data = {"objects": objects,
+            "init": [f"{a[0]}({', '.join(a[1:])})" for a in sorted(atoms)],
+            goal_key: go(problem.goal)}
+    return data, object_names
