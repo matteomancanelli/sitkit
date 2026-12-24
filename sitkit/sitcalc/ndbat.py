@@ -22,13 +22,13 @@ from dataclasses import dataclass, field
 from typing import Dict, List, Tuple
 
 from .axioms import AgentPreconditionAxiom
-from .formulas import Eq, Formula, Or
+from .formulas import Eq, Forall, Formula, Or, Top
 from .terms import Const, Sort, Var
 from .theory import BasicActionTheory
 from .validation.common import ValidationContext, ValidationError
 from .validation.expressions import validate_formula
 
-__all__ = ["REACTION", "NondeterministicActionTheory", "reaction_guard"]
+__all__ = ["REACTION", "NondeterministicActionTheory", "reaction_guard", "reaction_closure"]
 
 # The sort of reactions. Reserved: a theory cannot declare it.
 REACTION = Sort("Reaction")
@@ -38,6 +38,20 @@ def reaction_guard(var: Var, reactions: Tuple[Const, ...]) -> Formula:
     """``e = r1 | ... | e = rn``: the reaction is one of those of the action."""
     atoms = tuple(Eq(var, r) for r in reactions)
     return atoms[0] if len(atoms) == 1 else Or(atoms)
+
+
+def reaction_closure(*theories) -> Formula:
+    """``forall e:Reaction. e = r1 | ... | e = rn`` over the reactions of
+    ``theories``: there are no other reactions (``true`` if there are none)."""
+    names = {}
+    for theory in theories:
+        for rs in getattr(theory, "reactions", {}).values():
+            for r in rs:
+                names.setdefault(r.name, r)
+    if not names:
+        return Top()
+    e = Var("e", REACTION)
+    return Forall((e,), reaction_guard(e, tuple(names[n] for n in sorted(names))))
 
 
 @dataclass

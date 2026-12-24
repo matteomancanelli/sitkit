@@ -12,13 +12,13 @@ constraints, and by set-based interpreters.
 
 from __future__ import annotations
 
-from itertools import product
 from typing import Dict, Iterable, Mapping, Sequence
 
 from .formulas import (
     Formula, Top, Bottom, Predicate, SuppressedPredicateFluent, PredicateFluent, Eq, Not,
     And, Or, Implies, Iff, Forall, Exists,
 )
+from .substitution import free_object_vars
 from .terms import Var, Const
 
 __all__ = ["holds"]
@@ -60,9 +60,99 @@ def _holds(f, objects, atoms, env: Dict[Var, str]) -> bool:
         return (not _holds(f.left, objects, atoms, env)) or _holds(f.right, objects, atoms, env)
     if isinstance(f, Iff):
         return _holds(f.left, objects, atoms, env) == _holds(f.right, objects, atoms, env)
-    if isinstance(f, (Forall, Exists)):
-        domains = [objects.get(v.sort.name, ()) for v in f.vars]
-        values = (_holds(f.body, objects, atoms, {**env, **dict(zip(f.vars, combo))})
-                  for combo in product(*domains))
-        return all(values) if isinstance(f, Forall) else any(values)
+    if isinstance(f, Exists):
+        plan = _plan(f, f.body, negate=False)
+        return _search(plan, 0, objects, atoms, env)
+    if isinstance(f, Forall):
+        # forall x. phi  ==  not exists x. not phi
+        plan = _plan(f, f.body, negate=True)
+        return not _search(plan, 0, objects, atoms, env)
     raise ValueError(f"cannot evaluate {type(f).__name__} in a finite state")
+
+
+# A quantifier is evaluated by backtracking over its variables, one at a time: a
+# conjunct of the (possibly negated) body is checked as soon as its variables are
+# bound, and an equation that fixes the next variable gives its only value. Same
+# truth value as enumerating every combination, without enumerating them.
+
+_PLANS: Dict[int, tuple] = {}
+_UNSET = object()
+
+
+def _conjuncts(f, negate: bool) -> list:
+    if not negate:
+        if isinstance(f, And):
+            return [c for p in f.parts for c in _conjuncts(p, False)]
+        return [f]
+    if isinstance(f, Or):
+        return [c for p in f.parts for c in _conjuncts(p, True)]
+    if isinstance(f, Implies):
+        return _conjuncts(f.left, False) + _conjuncts(f.right, True)
+    if isinstance(f, Not):
+        return _conjuncts(f.body, False)
+    return [Not(f)]
+
+
+def _plan(node, body, negate: bool) -> tuple:
+    cached = _PLANS.get(id(node))
+    if cached is not None and cached[0] is node:
+        return cached[1]
+    variables = list(node.vars)
+    bound = set(variables)
+    parts = _conjuncts(body, negate)
+    free = [free_object_vars(p) & bound for p in parts]
+    order, done = [], set()
+    remaining = list(variables)
+    while remaining:
+        # the variable that completes a conjunct with the fewest unbound variables
+        def score(v):
+            sizes = [len(fv - done) for fv in free if v in fv]
+            return (min(sizes) if sizes else len(variables) + 1, variables.index(v))
+        v = min(remaining, key=score)
+        remaining.remove(v)
+        done.add(v)
+        order.append(v)
+    position = {v: i for i, v in enumerate(order)}
+    checks = [[] for _ in range(len(order) + 1)]    # conjuncts to check after binding k variables
+    for p, fv in zip(parts, free):
+        checks[max((position[v] + 1 for v in fv), default=0)].append(p)
+    fixes = [[] for _ in order]                      # equations that give the k-th variable
+    for p, fv in zip(parts, free):
+        if isinstance(p, Eq):
+            for this, other in ((p.left, p.right), (p.right, p.left)):
+                if isinstance(this, Var) and this in position:
+                    k = position[this]
+                    if all(position[w] < k for w in fv if w != this) and other != this:
+                        fixes[k].append(other)
+    plan = (tuple(order), tuple(map(tuple, checks)), tuple(map(tuple, fixes)))
+    if len(_PLANS) > 20000:
+        _PLANS.clear()
+    _PLANS[id(node)] = (node, plan)
+    return plan
+
+
+def _search(plan, k, objects, atoms, env) -> bool:
+    order, checks, fixes = plan
+    if not all(_holds(p, objects, atoms, env) for p in checks[k]):
+        return False
+    if k == len(order):
+        return True
+    v = order[k]
+    domain = objects.get(v.sort.name, ())
+    if fixes[k]:
+        value = _value(fixes[k][0], env)
+        candidates = (value,) if value in domain else ()
+    else:
+        candidates = domain
+    outer = env.get(v, _UNSET)          # a variable of the same name bound outside
+    try:
+        for value in candidates:
+            env[v] = value
+            if _search(plan, k + 1, objects, atoms, env):
+                return True
+        return False
+    finally:
+        if outer is _UNSET:
+            env.pop(v, None)
+        else:
+            env[v] = outer

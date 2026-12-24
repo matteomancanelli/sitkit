@@ -350,6 +350,26 @@ give equivalent fluent images and equivalent regressions through their
 programs. Both use Z3 and count an unknown answer as a difference; reactions
 may be renamed (`reactions={"ok": "r1"}`).
 
+### Tools for lifted verification
+
+- `sitkit.smt.session.Session`: satisfiability checks over a theory's vocabulary
+  with a fixed background, answering `unsat`, `sat` or `unknown`. A `sat` answer
+  carries a finite `Structure` (objects by sort, true atoms, values of the free
+  variables), checked with `sitkit.sitcalc.finite.holds` before it is returned;
+  a model that fails the check gives `unknown`.
+- `sitkit.sitcalc.primed`: primed copies `F'` of the fluents (rigid predicates)
+  and `match_formula`, `AND_F forall y. F(y) <-> F'(y)`; regressed through a
+  program it gives the program's transition relation.
+- `sitkit.golog.restriction`: the patterns of a program (sequences of action
+  names), the restriction `delta|beta` of a program to a sequence of system
+  actions, and `system_program`, which reads each agent call `B(x)` of an action
+  with reactions as `pi e. B(x, e)`. `regress_through_agent_program` regresses
+  an agent program that way.
+- `sitkit.smt.invariants.inductive_subset`: the largest subset of candidate
+  formulas that every action of a theory preserves (consecution only).
+- `mentions_fluents` (situation-independent formulas) and `reaction_closure`
+  (there are no reactions besides the declared ones).
+
 ## Package layout
 
 Packages do not re-export names: import each name from the module that defines
@@ -383,10 +403,13 @@ sitkit/
     traversal.py          shared child traversals of terms and formulas
     metrics.py            size: number of nodes of terms, formulas and BATs
     finite.py             truth of a formula in one finite state
+    primed.py             primed copies of the fluents; Match
   golog/
     programs.py           program syntax: nil, primitive actions, tests, sequence,
                           nondeterministic branch and pick, iteration (syntax only),
                           if-then-else; primitive actions as action terms
+    restriction.py        patterns, restriction to a sequence of actions, agent
+                          programs read as system programs
     determinize.py        nondeterministic iteration-free program -> equivalent
                           deterministic program with resolution parameters
     substitution.py       capture-avoiding substitution in programs
@@ -409,6 +432,8 @@ sitkit/
                           and mapping axioms), countermodels, simplification
                           modulo the background
     decoder.py            Z3 expressions -> formulas (the inverse of the encoder)
+    session.py            three-valued checks with finite countermodels
+    invariants.py         the inductive subset of candidate formulas
   io/
     parsing/
       lexer.py            tokenizer

@@ -6,14 +6,15 @@ from .theory import *
 from .instantiate import *
 from .situation_ops import *
 from .simplification import *
-from .substitution import free_object_vars, fresh_var_like
+from .substitution import free_object_vars, free_object_vars_term, fresh_var_like, subst_formula
 from .traversal import (
     immediate_terms, immediate_subterms, map_immediate_terms, map_immediate_subterms,
     map_immediate_subformulas,
 )
 from sitkit.golog.programs import *
+from sitkit.golog.substitution import free_object_vars_program, subst_program
 
-__all__ = ["regress_through_program", "regress", "regress_to_S0"]
+__all__ = ["regress_through_program", "regress_through_agent_program", "regress", "regress_to_S0"]
 
 
 _ATOM_TYPES = (Predicate, PredicateFluent, Poss, Eq, Comparison)
@@ -90,6 +91,21 @@ def regress_through_program(
     return _regress_through(goal, program, situation, theory)
 
 
+def regress_through_agent_program(
+    formula: Formula,
+    program: Program,
+    situation: SituationTerm,
+    theory: BasicActionTheory,
+) -> Formula:
+    """:func:`regress_through_program` for an agent program of an NDBAT: each call
+    ``B(x)`` of an action with reactions, without its reaction, is read as
+    ``pi e. B(x, e)`` (:func:`sitkit.golog.restriction.system_program`). The
+    agent precondition is not used: under reaction independence and reaction
+    existence, ``Poss_ag(B(x))`` is ``exists e. Poss(B(x, e))``."""
+    from sitkit.golog.restriction import system_program
+    return regress_through_program(formula, system_program(program, theory), situation, theory)
+
+
 def _regress_through(
     goal: Formula,
     program: Program,
@@ -104,7 +120,10 @@ def _regress_through(
 
     if isinstance(program, PrimAction):
         # R[phi, alpha] = R_D[Poss(alpha, s) & phi(do(alpha, s))]
+        # The goal is moved under do(a, s): its binders must not capture the
+        # variables of the action (a goal "exists x. ~F(x)" through a(x)).
         a = as_action_term(program)
+        goal = _rename_bound(goal, free_object_vars_term(a))
         shifted_goal = restore_situation(suppress_situation(goal), DoTerm(a, situation))
         return regress(And((Poss(a, situation), shifted_goal)), theory)
 
@@ -137,10 +156,42 @@ def _regress_through(
         return _regress_through(goal, desugared, situation, theory)
 
     if isinstance(program, Pick):
-        # R[phi, (pi x) d(x)] = (exists x) R[phi, d(x)]
-        return Exists(program.vars, _regress_through(goal, program.body, situation, theory))
+        # R[phi, (pi x) d(x)] = (exists x) R[phi, d(x)], with x renamed if it is
+        # free in phi (the binder would capture it).
+        variables, body = program.vars, program.body
+        clash = set(variables) & free_object_vars(goal)
+        if clash:
+            taken = free_object_vars(goal) | free_object_vars_program(body) | set(variables)
+            renaming = {}
+            for v in variables:
+                if v in clash:
+                    renaming[v] = fresh_var_like(v, taken)
+                    taken.add(renaming[v])
+            variables = tuple(renaming.get(v, v) for v in variables)
+            body = subst_program(body, renaming)
+        return Exists(variables, _regress_through(goal, body, situation, theory))
 
     raise NotImplementedError(f"Unsupported program type: {type(program)}")
+
+
+def _rename_bound(formula: Formula, avoid) -> Formula:
+    """``formula`` with every bound variable in ``avoid`` renamed apart."""
+    if not avoid:
+        return formula
+    if isinstance(formula, (Forall, Exists)):
+        variables, body = formula.vars, formula.body
+        clash = set(variables) & set(avoid)
+        if clash:
+            taken = set(avoid) | free_object_vars(body) | set(variables)
+            renaming = {}
+            for v in variables:
+                if v in clash:
+                    renaming[v] = fresh_var_like(v, taken)
+                    taken.add(renaming[v])
+            variables = tuple(renaming.get(v, v) for v in variables)
+            body = subst_formula(body, renaming)
+        return type(formula)(variables, _rename_bound(body, avoid))
+    return map_immediate_subformulas(formula, lambda f: _rename_bound(f, avoid))
 
 
 def _eq_functional_side(formula: Eq):

@@ -9,7 +9,7 @@ from .traversal import *
 __all__ = [
     "situation_subterms", "is_uniform_in_S0", "is_uniform_in",
     "is_situation_suppressed", "suppress_situation_term", "suppress_situation",
-    "restore_situation_term", "restore_situation"
+    "restore_situation_term", "restore_situation", "mentions_fluents"
 ]
 
 
@@ -142,3 +142,20 @@ def restore_situation(formula: Formula, situation: SituationTerm) -> Formula:
     formula = map_immediate_terms(formula, lambda t: restore_situation_term(t, situation))
     return map_immediate_subformulas(formula, lambda f: restore_situation(f, situation))
 
+
+
+def _term_mentions_fluents(term: Term) -> bool:
+    if isinstance(term, (FunctionalFluentTerm, SuppressedFunctionalFluent)):
+        return True
+    return any(_term_mentions_fluents(t) for t in immediate_subterms(term))
+
+
+def mentions_fluents(formula: Formula) -> bool:
+    """Does ``formula`` mention a fluent (predicate or functional) or ``Poss``?
+    A formula that does not is situation-independent: it speaks only of rigid
+    predicates, constants and equality."""
+    if isinstance(formula, (SuppressedPredicateFluent, PredicateFluent, Poss)):
+        return True
+    if any(_term_mentions_fluents(t) for t in immediate_terms(formula)):
+        return True
+    return any(mentions_fluents(f) for f in immediate_subformulas(formula))

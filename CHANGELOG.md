@@ -20,16 +20,25 @@ All notable changes to SitKit are listed here. Versions follow
 - Examples: the jam door in PDDL with `oneof`, and its mapping in text.
 - Instances and grounding (`sitkit.ground`): YAML instances (`objects`, `init`, `goal`, `hl_goal`) with positions in errors and `violated_axioms`; propositional formulas over ground atoms; `ground_theory` for BATs and NDBATs with conditional effects and an optional pruning by rigid unary conjuncts; `expand_program`, `expand_bindings` and `execute` for iteration-free programs. `sitkit.pddl.theory.problem_to_instance_data` turns a PDDL problem into an instance.
 - `sitkit.abstraction.warnings.mapping_warnings`: images of high-level fluents that can hold outside their high-level type.
+- `sitkit.smt.session`: `Session`, three-valued satisfiability checks with a background; a satisfiable answer carries a finite `Structure` checked with `finite.holds`, and a model that fails the check gives `unknown`.
+- `sitkit.sitcalc.primed`: primed copies of the fluents and `match_formula`.
+- `sitkit.golog.restriction`: `patterns`, `pattern_actions`, `restrict` (the restriction of a program to a sequence of system actions) and `system_program`; `regress_through_agent_program`.
+- `sitkit.smt.invariants.inductive_subset`: the candidates that every action preserves, dropped one at a time and rechecked.
+- `mentions_fluents` in `sitkit.sitcalc.situation_ops`; `reaction_closure` in `sitkit.sitcalc.ndbat`.
 
 ### Changed
 
 - `load_mapping` uses the default sort declared by the low-level theory, when there is one, for variables written without a sort.
 - The serializer keeps the declared sorts, default sort, predicates and constants, so the dump of a loaded theory lists them as written.
 - `pp_program` puts a pick that ends the left side of a sequence or a choice in parentheses, so that the text parses back to the same program.
+- `finite.holds` evaluates a quantifier by backtracking over its variables: each conjunct of the body is checked as soon as its variables are bound, and an equation that fixes a variable gives its only value. Same results; a countermodel of a large query is checked without enumerating every combination.
 - The loader reports a missing required key, a missing precondition, a malformed axiom or a validation error as `LoadError` with its position, instead of a `KeyError` or a `ValueError` after loading.
 
 ### Fixed
 
+- Regression through programs (`regress_through_program`): a quantifier of the goal could capture a variable of the action it was moved under (`exists x. ~F(x)` through `a(x)` became "x is not F after a(x)"), and a pick could capture a free variable of the goal. Bound variables are now renamed apart.
+
+- `smt.session`: the value of a free variable could lie outside the universe Z3 gives for its sort (a sort its model never mentions), and reading the countermodel raised `KeyError`. The value is now an object of the structure, as for constants; any other failure to read or check a structure gives `unknown`, never an exception.
 - Successor state axioms: deriving them from effect axioms that name the fluent's arguments differently could capture an action parameter (for `move(from, to)` with `+At(to)` and `-At(from)`, the deletion applied only when `from = to`). Also for functional fluents.
 - SMT decoder: a quantifier over several variables came back with its variables swapped in the body (Z3's de Bruijn index 0 is the last binder). With variables of different sorts the result could not be encoded again, so `Verifier.simplify_modulo` raised a Z3 "Sort mismatch".
 
@@ -37,6 +46,9 @@ All notable changes to SitKit are listed here. Versions follow
 
 - Tests for lifted PDDL, types and sorts, conditional effects, `oneof`, typing axioms, text mappings, comparison and finite evaluation (`tests/test_pddl_lifted.py`), with the position of every error.
 - Tests for instances, grounding and program branches, and for the mapping warnings (`tests/test_ground.py`).
+- Regression tests for variable capture in regression through programs (`tests/test_regression_capture.py`), failing before the fix.
+- Tests for sessions, primed fluents, restriction and patterns, compared with the execution of programs over the objects of an instance on every state (`tests/test_lifted_tools.py`).
+- `finite.holds` against plain enumeration on random formulas (`tests/test_finite_backtracking.py`).
 - Tests for PDDL grounding: objects of subtypes, closed-world initial database, readable and prefixed ground names, name collisions, unknown requirements and fields, contradictory initial states, the grounding limit.
 
 ## [0.1.0] - 2026-12-15
