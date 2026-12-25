@@ -25,6 +25,8 @@ from itertools import product
 from time import perf_counter
 from typing import Dict, Iterable, Mapping, Optional, Sequence, Tuple
 
+import re
+
 import z3
 
 from sitkit.sitcalc.finite import holds
@@ -36,7 +38,7 @@ from sitkit.sitcalc.terms import NUMBER, Var
 
 from .encoder import EncodingError, Z3Encoder, _ACTION_SORT
 
-__all__ = ["Structure", "Answer", "Session", "SAT", "UNSAT", "UNKNOWN"]
+__all__ = ["canonical_smtlib", "minimize", "Structure", "Answer", "Session", "SAT", "UNSAT", "UNKNOWN"]
 
 SAT, UNSAT, UNKNOWN = "sat", "unsat", "unknown"
 
@@ -72,6 +74,25 @@ def _suppressed(f: Formula) -> Formula:
     regression leaves, become equalities between their arguments."""
     return simplify(f if is_situation_suppressed(f) else suppress_situation(f))
 
+
+
+_NUMBERED = re.compile(r"\$x\d+|\b([A-Za-z_][\w.]*)!(\d+)\b")
+
+
+def canonical_smtlib(text: str) -> str:
+    """``text`` with the names that Z3 numbers from its internal term ids (the
+    ``$xN`` of ``let`` and the ``name!N`` of bound variables) renumbered in order
+    of first appearance. Renaming is one to one, so the meaning is unchanged, and
+    the same query gives the same text whatever Z3 built before."""
+    seen: Dict[str, str] = {}
+
+    def rename(m: "re.Match") -> str:
+        old = m.group(0)
+        if old not in seen:
+            seen[old] = f"$x{len(seen)}" if old.startswith("$x") else f"{m.group(1)}!{len(seen)}"
+        return seen[old]
+
+    return _NUMBERED.sub(rename, text)
 
 class Session:
     """Satisfiability checks over the vocabulary of ``theory``, each together with
@@ -129,11 +150,57 @@ checks."""
                           seconds=perf_counter() - start)
         return Answer(SAT, structure, seconds=perf_counter() - start)
 
+    def minimize(self, structure: Structure, *formulas: Formula) -> Structure:
+        """:func:`minimize` with the background of the session and ``formulas``."""
+        return minimize(structure, (*self.background, *(_suppressed(f) for f in formulas)))
+
+    def smtlib(self, *formulas: Formula) -> str:
+        """The query ``check(*formulas)`` in SMT-LIB 2, for another solver: the
+        background, the formulas and the distinctness of the constants."""
+        formulas = tuple(_suppressed(f) for f in formulas)
+        encoded = [self.encoder.encode(f) for f in (*self.background, *formulas)]
+        # A fresh context, so that the sharing that Z3 prints as ``let`` depends
+        # only on this query and not on what the session built before.
+        context = z3.Context()
+        solver = z3.Solver(ctx=context)
+        solver.add(*(e.translate(context) for e in (*self.encoder.una_constraints(), *encoded)))
+        return "(set-logic ALL)\n" + canonical_smtlib(solver.to_smt2())
+
     def is_valid(self, formula: Formula, *premises: Formula) -> Answer:
         """Background and ``premises`` entail ``formula``: answers UNSAT when valid,
         SAT with a structure that violates it, or UNKNOWN."""
         from sitkit.sitcalc.formulas import Not
         return self.check(*premises, Not(_suppressed(formula)))
+
+
+def minimize(structure: Structure, formulas: Sequence[Formula], keep: Iterable[str] = ()) -> Structure:
+    """A substructure of ``structure`` that still satisfies ``formulas``, from which
+    no object can be removed: objects are removed one at a time (never the last of
+    its sort, a constant, a value of the environment or one in ``keep``) while
+    every formula still holds. For an ``exists* forall*`` conjunction the result has
+    at most one object per existential variable and constant (and per empty sort)."""
+    fixed = set(keep) | set(structure.env.values())
+    objects = {s: list(v) for s, v in structure.objects.items()}
+    atoms = set(structure.atoms)
+    removed = True
+    while removed:      # until no object can go: removing one may free another
+        removed = False
+        for sort in sorted(objects):
+            for o in list(objects[sort]):
+                if o in fixed or "#" not in o or len(objects[sort]) == 1:
+                    continue
+                trial = {s: tuple(x for x in v if not (s == sort and x == o)) for s, v in objects.items()}
+                kept = frozenset(a for a in atoms if o not in a[1:])
+                candidate = Structure(trial, kept, structure.env)
+                try:
+                    ok = all(candidate.holds(f) for f in formulas)
+                except ValueError:
+                    ok = False
+                if ok:
+                    objects[sort].remove(o)
+                    atoms = set(kept)
+                    removed = True
+    return Structure({s: tuple(v) for s, v in objects.items()}, frozenset(atoms), structure.env)
 
 
 def structure_of(model: z3.ModelRef, encoder: Z3Encoder, sorts: Sequence[str] = ()) -> Structure:

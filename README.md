@@ -366,9 +366,25 @@ may be renamed (`reactions={"ok": "r1"}`).
   with reactions as `pi e. B(x, e)`. `regress_through_agent_program` regresses
   an agent program that way.
 - `sitkit.smt.invariants.inductive_subset`: the largest subset of candidate
-  formulas that every action of a theory preserves (consecution only).
+  formulas that every action of a theory preserves (consecution only);
+  `preservation_violation(theory, formula, action)` is the query it checks for
+  one formula and action (`theory_actions` lists the actions with variables).
 - `mentions_fluents` (situation-independent formulas) and `reaction_closure`
   (there are no reactions besides the declared ones).
+- `Session.smtlib(*formulas)`: the query in SMT-LIB 2, for another solver. The
+  text depends only on the query: it is printed from a fresh Z3 context, and the
+  names Z3 numbers (`$xN`, `name!N`) are renumbered in order of appearance
+  (`canonical_smtlib`).
+- `sitkit.smt.session.minimize` and `Session.minimize`: a substructure from which
+  no object can be removed while the formulas still hold.
+- `sitkit.sitcalc.prefix.analyse`: the quantifier prefix of a set of formulas up
+  to the one-point rule (`one_point`), read through negations and equivalences:
+  quantifier-free, existential, `exists* forall*`, `forall* exists*`, the
+  alternations between sorts and whether they are acyclic, and `bound()`, the
+  number of ground terms per sort after Skolemization.
+- `sitkit.ground.sample.initial_states`: distinct initial states over given
+  objects that satisfy the initial and typing axioms, with some atoms fixed,
+  enumerated or at random.
 
 ## Package layout
 
@@ -403,6 +419,7 @@ sitkit/
     traversal.py          shared child traversals of terms and formulas
     metrics.py            size: number of nodes of terms, formulas and BATs
     finite.py             truth of a formula in one finite state
+    prefix.py             quantifier prefixes, alternations between sorts, model bounds
     primed.py             primed copies of the fluents; Match
   golog/
     programs.py           program syntax: nil, primitive actions, tests, sequence,
@@ -424,6 +441,7 @@ sitkit/
     props.py              propositional formulas over ground atoms
     theory.py             a BAT or NDBAT over the objects of an instance
     programs.py           branches of an iteration-free program over the objects
+    sample.py             initial states over given objects that satisfy the axioms
   smt/
     encoder.py            formulas -> Z3: one uninterpreted sort per object sort,
                           Number as integers, actions as a datatype (unique names)
@@ -432,7 +450,8 @@ sitkit/
                           and mapping axioms), countermodels, simplification
                           modulo the background
     decoder.py            Z3 expressions -> formulas (the inverse of the encoder)
-    session.py            three-valued checks with finite countermodels
+    session.py            three-valued checks with finite countermodels; their
+                          minimization; queries in SMT-LIB
     invariants.py         the inductive subset of candidate formulas
   io/
     parsing/

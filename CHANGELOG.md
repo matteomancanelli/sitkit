@@ -25,6 +25,10 @@ All notable changes to SitKit are listed here. Versions follow
 - `sitkit.golog.restriction`: `patterns`, `pattern_actions`, `restrict` (the restriction of a program to a sequence of system actions) and `system_program`; `regress_through_agent_program`.
 - `sitkit.smt.invariants.inductive_subset`: the candidates that every action preserves, dropped one at a time and rechecked.
 - `mentions_fluents` in `sitkit.sitcalc.situation_ops`; `reaction_closure` in `sitkit.sitcalc.ndbat`.
+- `sitkit.sitcalc.prefix`: quantifier prefixes up to the one-point rule, alternations between sorts, and the bound on the size of a model.
+- `sitkit.smt.invariants.preservation_violation` and `theory_actions`: the query that an action preserves a formula, as `inductive_subset` checks it.
+- `sitkit.ground.sample.initial_states`: initial states over given objects that satisfy the initial and typing axioms.
+- `sitkit.smt.session`: `minimize` and `Session.minimize` shrink a structure; `Session.smtlib` writes a query in SMT-LIB, the same text whatever Z3 built before (`canonical_smtlib`).
 
 ### Changed
 
@@ -40,6 +44,8 @@ All notable changes to SitKit are listed here. Versions follow
 
 - `smt.session`: the value of a free variable could lie outside the universe Z3 gives for its sort (a sort its model never mentions), and reading the countermodel raised `KeyError`. The value is now an object of the structure, as for constants; any other failure to read or check a structure gives `unknown`, never an exception.
 - Successor state axioms: deriving them from effect axioms that name the fluent's arguments differently could capture an action parameter (for `move(from, to)` with `+At(to)` and `-At(from)`, the deletion applied only when `from = to`). Also for functional fluents.
+- `ground.sample.initial_states` with a random generator left its choices on the solver after the first state, so it gave at most one state.
+- `minimize` removed objects in one pass: an object needed only by one removed later stayed. It now repeats until no object can be removed.
 - SMT decoder: a quantifier over several variables came back with its variables swapped in the body (Z3's de Bruijn index 0 is the last binder). With variables of different sorts the result could not be encoded again, so `Verifier.simplify_modulo` raised a Z3 "Sort mismatch".
 
 ### Tests
@@ -49,6 +55,7 @@ All notable changes to SitKit are listed here. Versions follow
 - Regression tests for variable capture in regression through programs (`tests/test_regression_capture.py`), failing before the fix.
 - Tests for sessions, primed fluents, restriction and patterns, compared with the execution of programs over the objects of an instance on every state (`tests/test_lifted_tools.py`).
 - `finite.holds` against plain enumeration on random formulas (`tests/test_finite_backtracking.py`).
+- Tests for prefixes, the one-point rule and bounds, the sampling of initial states, minimization and the SMT-LIB of a query (`tests/test_fragment_tools.py`).
 - Tests for PDDL grounding: objects of subtypes, closed-world initial database, readable and prefixed ground names, name collisions, unknown requirements and fields, contradictory initial states, the grounding limit.
 
 ## [0.1.0] - 2026-12-15
