@@ -27,7 +27,7 @@ from sitkit.sitcalc.formulas import (
     Formula, Top, Bottom, Predicate, SuppressedPredicateFluent, PredicateFluent,
     Poss, Eq, Comparison, Not, And, Or, Implies, Iff, Forall, Exists,
 )
-from .lexer import ParseError, tokenize_spans, is_identifier, is_integer
+from .lexer import NumberError, ParseError, tokenize_spans, is_identifier, is_integer
 from .signature import Signature
 
 __all__ = ["parse_formula", "parse_term", "parse_head"]
@@ -89,10 +89,16 @@ class _Parser:
         self.pos += 1
         return tok
 
+    def number(self, what: str, index: int | None = None) -> None:
+        """Raise :class:`NumberError` at token ``index`` when the signature has no numbers."""
+        if not self.sig.numbers:
+            raise NumberError(what, self.error("", index).offset)
+
     def _sort(self, name: str) -> Sort:
         if name in self.sig.sorts:
             return self.sig.sorts[name]
         if name == NUMBER.name:
+            self.number(f"the sort {name}", self.pos - 1)
             return NUMBER
         raise self.error(f"Unknown sort: {name!r}", self.pos - 1)
 
@@ -157,6 +163,8 @@ class _Parser:
             if self.peek() in _RELOPS:
                 raise self.error("backtrack: parenthesized term, not formula")
             return inner
+        except NumberError:
+            raise
         except ParseError:
             self.pos = save
             return self.parse_atom()
@@ -213,6 +221,8 @@ class _Parser:
         op = self.peek()
         if op not in _RELOPS:
             raise self.error(f"Expected a relational operator, got {op!r}")
+        if op not in ("=", "!="):
+            self.number(f"the order {op!r}")
         self.eat()
         right = self.parse_term()
         if op == "=":
@@ -234,6 +244,7 @@ class _Parser:
     def parse_term(self) -> Term:
         left = self.parse_primary_term()
         while self.peek() in ("+", "-"):
+            self.number(f"the operation {self.peek()!r}")
             op = self.eat()
             right = self.parse_primary_term()
             left = Plus(left, right) if op == "+" else Minus(left, right)
@@ -249,6 +260,7 @@ class _Parser:
             self.eat(")")
             return inner
         if is_integer(tok):
+            self.number(f"the integer {tok}")
             self.eat()
             return IntLiteral(int(tok))
         if tok == "do":

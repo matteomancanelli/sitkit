@@ -8,6 +8,11 @@ from sitkit.io.loader import load_theory, load_mapping, LoadError
 from sitkit.sitcalc.terms import Var, Const, SituationVar, S0, Sort
 from sitkit.sitcalc.formulas import PredicateFluent
 from sitkit.golog.programs import Seq, Choice
+from sitkit.ground.instance import load_instance
+from sitkit.io.parsing.formula_parser import parse_formula
+from sitkit.io.parsing.lexer import ParseError
+from sitkit.io.parsing.program_parser import parse_program
+from sitkit.io.parsing.signature import Signature
 
 
 YAML_DIR = Path(__file__).resolve().parent.parent / "examples" / "yaml"
@@ -115,3 +120,41 @@ def test_load_nondeterministic_action_mapping():
     det = determinize(entry.program, avoid={p.name for p in entry.params})
     assert [p.name for p in det.pick_params] == ["y1", "y2"]
     assert [p.name for p in det.branch_params] == ["z1"]
+
+
+# --- theories without numbers -------------------------------------------------------------
+
+_COUNT = {"theory": "t", "sorts": ["Door"], "actions": [{"name": "push", "params": ["d"]}],
+          "fluents": [{"name": "Open", "params": ["d"]}], "preconditions": {"push": "~Open(d)"},
+          "effects": [{"action": "push", "fluent": "Open(d)"}]}
+
+
+def test_numbers_are_accepted_unless_told_otherwise():
+    data = {**_COUNT, "preconditions": {"push": "(exists n:Number. n + 1 > 2)"}}
+    assert "Number" in load_theory(data).sorts
+    with pytest.raises(LoadError, match=r"preconditions.push: numbers are not supported here: the sort Number"):
+        load_theory(data, numbers=False)
+
+
+@pytest.mark.parametrize("text, offset", [("(exists n:Number. n = n)", 10), ("~(1 = 2)", 2), ("(Open(d) & (d < d))", 14),
+                                          ("((d + d) = d)", 4), ("(d - d) = d", 3)])
+def test_a_theory_without_numbers_gives_a_signature_without_them(text, offset):
+    theory = load_theory(_COUNT, numbers=False)
+    sig = Signature.from_theory(theory)
+    assert "Number" not in theory.sorts and not sig.numbers
+    env = {"d": Var("d", theory.default_sort)}
+    # also inside parentheses, where the parsers try a second reading
+    for parse, body in ((parse_formula, text), (parse_program, f"(push(d); {text}?)")):
+        with pytest.raises(ParseError, match="numbers are not supported") as error:
+            parse(body, sig, env)
+        assert error.value.offset == offset + body.index(text)
+    assert parse_formula("Open(d) & d = d & d != d", sig, env)
+
+
+def test_a_mapping_and_an_instance_over_a_theory_without_numbers():
+    theory = load_theory(_COUNT, numbers=False)
+    with pytest.raises(LoadError, match="numbers are not supported"):
+        load_mapping({"actions": {"go(d)": "pi n:Number. push(d)"}}, theory)
+    with pytest.raises(LoadError, match="objects.Number: numbers are not supported"):
+        load_instance({"objects": {"Door": ["a"], "Number": ["n"]}}, theory)
+    assert load_theory(_COUNT, numbers=False) == theory

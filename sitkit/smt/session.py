@@ -150,6 +150,20 @@ checks."""
                           seconds=perf_counter() - start)
         return Answer(SAT, structure, seconds=perf_counter() - start)
 
+    def check_by(self, deadline: Optional[float], *formulas: Formula) -> Tuple[Answer, bool]:
+        """``check(*formulas)`` with the time limit cut to what is left before
+        ``deadline`` (a ``time.perf_counter()`` value, or ``None``): the answer, and
+        whether the limit was cut (an unknown answer may then be due to that)."""
+        limit = self.timeout_ms
+        left = None if deadline is None else max(1, int(1000 * (deadline - perf_counter())))
+        if left is None or left >= limit:
+            return self.check(*formulas), False
+        self.timeout_ms = left
+        try:
+            return self.check(*formulas), True
+        finally:
+            self.timeout_ms = limit
+
     def minimize(self, structure: Structure, *formulas: Formula) -> Structure:
         """:func:`minimize` with the background of the session and ``formulas``."""
         return minimize(structure, (*self.background, *(_suppressed(f) for f in formulas)))

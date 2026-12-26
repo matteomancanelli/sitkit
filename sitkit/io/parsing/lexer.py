@@ -28,6 +28,18 @@ class ParseError(ValueError):
         self.offset = offset
 
 
+NO_NUMBERS = "numbers are not supported here"
+
+
+class NumberError(ParseError):
+    """A number in a formula or a program over a signature without numbers. It is an
+    error in every reading of the text, so the parsers do not try another one."""
+
+    def __init__(self, what: str, offset: int | None = None):
+        super().__init__(f"{NO_NUMBERS}: {what}", offset)
+
+
+
 # Keywords are matched as whole identifiers (see the alternation below). They are
 # returned as ordinary tokens; the parsers branch on their text.
 KEYWORDS = frozenset({

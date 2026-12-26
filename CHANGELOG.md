@@ -9,6 +9,7 @@ All notable changes to SitKit are listed here. Versions follow
 
 - Nondeterministic theories (`sitkit.sitcalc.ndbat`): actions with reactions, agent preconditions (`AgentPreconditionAxiom`), loaded from YAML (`reactions`, `agent_preconditions`) with the guard on the reactions added to the precondition; printing and serialization.
 - Refinement mappings with agent and system images (`agent_actions`, `system_actions`, `map_agent_action`, `map_system_action`); `load_mapping(high=..., strict=...)` takes head sorts from the high-level theory and checks arities, sorts and coverage; `pp_mapping`, `mapping_to_dict`, `dump_mapping`.
+- `load_theory(numbers=False)`: a theory without the sort `Number`; every use of it, of an integer, of the order or of arithmetic is an error with its position, in the theory and in what is read over it (mappings, instances, formulas). `Signature.numbers`.
 - Error positions: `LoadError` has `file`, `line`, `column` and `field`, `ParseError` has `offset`; `sitkit.io.located` reads YAML with positions. `load_theory(strict=True)` rejects unknown keys.
 - `BasicActionTheory` records the declared `sorts`, `default_sort`, rigid `predicates` and `constants` (optional fields); `Signature.from_theory` uses them, and `agent=True` gives the agent arity of actions with reactions.
 - `pp_program(program, default_sort)` annotates the sorts of picked variables.
@@ -27,10 +28,13 @@ All notable changes to SitKit are listed here. Versions follow
 - `mentions_fluents` in `sitkit.sitcalc.situation_ops`; `reaction_closure` in `sitkit.sitcalc.ndbat`.
 - `sitkit.sitcalc.prefix`: quantifier prefixes up to the one-point rule, alternations between sorts, and the bound on the size of a model.
 - `sitkit.smt.invariants.preservation_violation` and `theory_actions`: the query that an action preserves a formula, as `inductive_subset` checks it.
-- `sitkit.ground.sample.initial_states`: initial states over given objects that satisfy the initial and typing axioms.
+- `sitkit.ground.sample.initial_states`: initial states over given objects that satisfy the initial and typing axioms; `exclude` and `images` leave out states already seen and those that are the same up to a renaming, and the generator returns whether the states are over (`EXHAUSTED`) or a limit was met (`LIMIT`, `STOPPED`).
+- `sitkit.sitcalc.clauses`: candidate invariants (clauses, existential conjunctions, `forall x. (C | exists y. D)`) enumerated up to renaming, subsumption, `minimal` and `weakenings`; `sitkit.ground.stateset.StateSet`; `sitkit.sitcalc.finite.embeds`; `sitkit.smt.invariants.houdini` with `stop_on_drop` and `deadline`; `Session.check_by`, a check that ends by a deadline; `inductive_subset` with `session` and `deadline`; `sitkit.ground.sample.objects_of_sizes`, `sizes_by_total` and `missing_constants`.
 - `sitkit.smt.session`: `minimize` and `Session.minimize` shrink a structure; `Session.smtlib` writes a query in SMT-LIB, the same text whatever Z3 built before (`canonical_smtlib`).
 
 ### Changed
+
+- `initial_states` raises `GroundingError` when the objects lack a constant of the theory, instead of leaving its atoms false.
 
 - `load_mapping` uses the default sort declared by the low-level theory, when there is one, for variables written without a sort.
 - The serializer keeps the declared sorts, default sort, predicates and constants, so the dump of a loaded theory lists them as written.

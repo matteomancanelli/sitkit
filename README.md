@@ -161,7 +161,8 @@ semantic: successor state axioms are re-derived on load.
 file, line and column, and the field (`effects[2].condition`); in a formula or a
 program, the position is that of the token where the error was found. The
 attributes `file`, `line`, `column`, `field` and `message` give the parts.
-`load_theory(path, strict=True)` also rejects unknown keys.
+`load_theory(path, strict=True)` also rejects unknown keys; with `numbers=False`
+every use of a number is an error, here and in what is read over the theory.
 
 ### Nondeterministic theories
 
@@ -384,7 +385,24 @@ may be renamed (`reactions={"ok": "r1"}`).
   number of ground terms per sort after Skolemization.
 - `sitkit.ground.sample.initial_states`: distinct initial states over given
   objects that satisfy the initial and typing axioms, with some atoms fixed,
-  enumerated or at random.
+  enumerated or at random; the objects must contain the theory's constants.
+  `objects_of_sizes` names the objects of given sizes per sort (constants
+  first) and `sizes_by_total` lists the sizes by increasing total.
+- `sitkit.sitcalc.clauses`: candidate invariants over a theory's vocabulary
+  (`Vocabulary`), enumerated up to renaming of the variables: clauses
+  `forall x. l1 | ... | lk`, existential conjunctions `exists y. l1 & ... & lr`
+  and `forall x. (C | exists y. D)`; subsumption, `minimal` and `weakenings`
+  (one more literal, two variables identified, a variable replaced by a
+  constant), from which every clause a given one subsumes is reached.
+- `sitkit.ground.stateset.StateSet`: the states of an instance as one integer
+  bitmask per ground atom, to check a candidate in all of them at once.
+- `sitkit.sitcalc.finite.embeds`: an injective embedding of one finite state into
+  another, preserving the constants.
+- `sitkit.smt.invariants.houdini`: the largest subset of candidates that holds
+  initially and that given transition relations preserve, one query per
+  transition and round, removing every candidate false in a countermodel;
+  unknown answers split the query. `stop_on_drop` returns after the first drop,
+  for callers that replace dropped candidates with weaker ones.
 
 ## Package layout
 
@@ -418,7 +436,8 @@ sitkit/
     instantiate.py        instantiate an axiom at an action and a situation
     traversal.py          shared child traversals of terms and formulas
     metrics.py            size: number of nodes of terms, formulas and BATs
-    finite.py             truth of a formula in one finite state
+    finite.py             truth of a formula in one finite state; embeddings of states
+    clauses.py            candidate invariants: enumeration, subsumption, weakenings
     prefix.py             quantifier prefixes, alternations between sorts, model bounds
     primed.py             primed copies of the fluents; Match
   golog/
@@ -441,7 +460,9 @@ sitkit/
     props.py              propositional formulas over ground atoms
     theory.py             a BAT or NDBAT over the objects of an instance
     programs.py           branches of an iteration-free program over the objects
-    sample.py             initial states over given objects that satisfy the axioms
+    sample.py             initial states over given objects that satisfy the axioms;
+                          objects of given sizes per sort
+    stateset.py           sets of states as bitmasks, to check candidates at once
   smt/
     encoder.py            formulas -> Z3: one uninterpreted sort per object sort,
                           Number as integers, actions as a datatype (unique names)
@@ -452,7 +473,7 @@ sitkit/
     decoder.py            Z3 expressions -> formulas (the inverse of the encoder)
     session.py            three-valued checks with finite countermodels; their
                           minimization; queries in SMT-LIB
-    invariants.py         the inductive subset of candidate formulas
+    invariants.py         the inductive subset of candidate formulas; Houdini
   io/
     parsing/
       lexer.py            tokenizer

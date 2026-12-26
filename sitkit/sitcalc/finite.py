@@ -21,7 +21,7 @@ from .formulas import (
 from .substitution import free_object_vars
 from .terms import Var, Const
 
-__all__ = ["holds"]
+__all__ = ["holds", "embeds"]
 
 
 def holds(formula: Formula, objects: Mapping[str, Sequence[str]], atoms: Iterable[tuple],
@@ -29,6 +29,65 @@ def holds(formula: Formula, objects: Mapping[str, Sequence[str]], atoms: Iterabl
     """Is ``formula`` true in the state with ``objects`` (sort name -> object names)
     and true ``atoms``? Free variables take their values from ``env``."""
     return _holds(formula, objects, set(atoms), dict(env or {}))
+
+
+def embeds(small_objects: Mapping[str, Sequence[str]], small_atoms: Iterable[tuple],
+           big_objects: Mapping[str, Sequence[str]], big_atoms: Iterable[tuple],
+           symbols: Mapping[str, Sequence[str]], constants: Iterable[str] = ()) -> dict | None:
+    """An embedding of the first state into the second, or ``None``: an injective
+    map of the objects, sort by sort, that sends each of ``constants`` to itself
+    and under which an atom of ``symbols`` (name -> argument sorts) is true in the
+    first state exactly when its image is true in the second. Every universal
+    sentence over ``symbols`` true in the second state is then true in the first."""
+    small = set(small_atoms)
+    big = set(big_atoms)
+    constants = set(constants)
+    elements = [(s, e) for s, es in sorted(small_objects.items()) for e in es]
+    # constants first, then the elements with most atoms
+    degree = {}
+    for a in small:
+        for e in a[1:]:
+            degree[e] = degree.get(e, 0) + 1
+    elements.sort(key=lambda se: (se[1] not in constants, -degree.get(se[1], 0)))
+    by_symbol = {name: tuple(sorts) for name, sorts in symbols.items()}
+    image: Dict[str, str] = {}
+
+    def consistent(e):
+        done = set(image)
+        for name, sorts in by_symbol.items():
+            pools = [[x for x in small_objects.get(srt, ()) if x in done] for srt in sorts]
+            for args in _product(pools):
+                if e not in args:
+                    continue
+                if ((name, *args) in small) != ((name, *(image[a] for a in args)) in big):
+                    return False
+        return True
+
+    def search(i):
+        if i == len(elements):
+            return True
+        sort, e = elements[i]
+        used = set(image.values())
+        choices = [e] if e in constants else [x for x in big_objects.get(sort, ()) if x not in used]
+        if e in constants and (e not in big_objects.get(sort, ()) or e in used):
+            return False
+        for x in choices:
+            image[e] = x
+            if consistent(e) and search(i + 1):
+                return True
+            del image[e]
+        return False
+
+    return dict(image) if search(0) else None
+
+
+def _product(pools):
+    if not pools:
+        yield ()
+        return
+    for x in pools[0]:
+        for rest in _product(pools[1:]):
+            yield (x, *rest)
 
 
 def _value(term, env):

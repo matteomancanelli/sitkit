@@ -26,7 +26,7 @@ from sitkit.sitcalc.terms import Term
 from sitkit.golog.programs import (
     Program, Nil, PrimAction, TestFormula, Seq, Choice, Pick, if_then, if_then_else,
 )
-from .lexer import ParseError, is_identifier
+from .lexer import NumberError, ParseError, is_identifier
 from .signature import Signature
 from .formula_parser import _Parser
 
@@ -109,6 +109,8 @@ class _ProgramParser(_Parser):
             if self.peek() == "?":
                 raise self.error("backtrack: parenthesized test, not program")
             return prog
+        except NumberError:
+            raise
         except ParseError:
             self.pos = save
             return self.parse_test()

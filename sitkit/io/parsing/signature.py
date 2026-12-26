@@ -14,7 +14,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Dict, Tuple
 
-from sitkit.sitcalc.terms import Sort, Const
+from sitkit.sitcalc.terms import NUMBER, Sort, Const
 from sitkit.sitcalc.symbols import (
     ActionSymbol, PredicateFluentSymbol, FunctionalFluentSymbol,
 )
@@ -36,6 +36,8 @@ class Signature:
     constants: Dict[str, Const] = field(default_factory=dict)
     # Names that denote situation variables (besides S0 / do(...)).
     situation_vars: frozenset[str] = frozenset({"s"})
+    # Whether formulas may use the sort Number, integers, order and arithmetic.
+    numbers: bool = True
 
     @classmethod
     def from_theory(
@@ -56,7 +58,11 @@ class Signature:
         nondeterministic theory, the sort ``Reaction`` and the reaction constants
         are added; with ``agent=True`` they are not, and an action with reactions
         has the arity of the agent action, without the reaction (the signature
-        of programs over agent actions)."""
+        of programs over agent actions).
+
+        A theory that declares its sorts without ``Number`` (one read with
+        ``load_theory(..., numbers=False)``) has a signature without numbers:
+        every use of them in a formula or a program is a parse error."""
         sorts = dict(theory.sorts if sorts is None else sorts)
         constants = dict(theory.constants if constants is None else constants)
         actions = dict(theory.actions)
@@ -77,6 +83,7 @@ class Signature:
             predicates=dict(theory.predicates if predicates is None else predicates),
             constants=constants,
             situation_vars=situation_vars or frozenset({"s"}),
+            numbers=not theory.sorts or NUMBER.name in theory.sorts,
         )
 
     def kind(self, name: str) -> str | None:

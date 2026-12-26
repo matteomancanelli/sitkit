@@ -22,12 +22,12 @@ from typing import Dict, List, Optional, Tuple
 import yaml
 
 from ..io.loader import LoadError, _Input
-from ..io.parsing.lexer import ParseError
+from ..io.parsing.lexer import NO_NUMBERS, ParseError
 from ..io.parsing.formula_parser import parse_formula
 from ..io.parsing.signature import Signature
 from ..sitcalc.finite import holds
 from ..sitcalc.formulas import Formula
-from ..sitcalc.terms import Const, Sort
+from ..sitcalc.terms import NUMBER, Const, Sort
 
 __all__ = ["Instance", "load_instance", "instance_to_dict", "dump_instance", "instance_objects",
            "violated_axioms"]
@@ -94,7 +94,8 @@ def load_instance(source, theory, *, high=None) -> Instance:
     for sort, names in raw.items():
         path = ("objects", sort)
         if sort not in theory.sorts:
-            raise inp.error(path, f"unknown sort {sort!r}", key=True)
+            raise inp.error(path, f"{NO_NUMBERS}: the sort {sort}" if sort == NUMBER.name
+                            else f"unknown sort {sort!r}", key=True)
         if not isinstance(names, list):
             raise inp.error(path, "expected a list of objects")
         for i, name in enumerate(names):

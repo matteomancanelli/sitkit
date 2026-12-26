@@ -77,7 +77,7 @@ from sitkit.golog.programs import (
 )
 from sitkit.abstraction.mapping import RefinementMapping
 from sitkit.io.located import Located, YAMLError, located, field_name
-from sitkit.io.parsing.lexer import ParseError
+from sitkit.io.parsing.lexer import NO_NUMBERS, ParseError
 from sitkit.io.parsing.formula_parser import parse_formula, parse_head, parse_term
 from sitkit.io.parsing.program_parser import parse_program
 from sitkit.io.parsing.signature import Signature
@@ -192,14 +192,23 @@ class _Input:
             yield (key, i), entry
 
 
-def _build_sorts(inp: _Input) -> Tuple[Dict[str, Sort], Sort]:
-    sorts: Dict[str, Sort] = {NUMBER.name: NUMBER}
+def _known_sort(inp: _Input, path, name, sorts: Dict[str, Sort], what: str) -> Sort:
+    """The sort ``name``, or an error with the message ``what``."""
+    if name not in sorts:
+        raise inp.error(path, f"{NO_NUMBERS}: the sort {name}" if name == NUMBER.name else what)
+    return sorts[name]
+
+
+def _build_sorts(inp: _Input, numbers: bool = True) -> Tuple[Dict[str, Sort], Sort]:
+    sorts: Dict[str, Sort] = {NUMBER.name: NUMBER} if numbers else {}
     for i, name in enumerate(inp.section("sorts", list, [])):
         if name == REACTION.name:
             raise inp.error(("sorts", i), "the sort Reaction is reserved: it is declared by "
                                           "giving an action reactions")
         if not isinstance(name, str) or not _NAME_RE.match(name):
             raise inp.error(("sorts", i), f"not a sort name: {name!r}")
+        if name == NUMBER.name and not numbers:
+            _known_sort(inp, ("sorts", i), name, {}, "")
         sorts[name] = NUMBER if name == NUMBER.name else Sort(name)
     declared = [n for n in sorts if n != NUMBER.name]
     name = inp.data.get("default_sort")
@@ -210,9 +219,7 @@ def _build_sorts(inp: _Input) -> Tuple[Dict[str, Sort], Sort]:
             name = "Object"
         else:
             raise inp.error((), "default_sort is required when there is not exactly one object sort")
-    if name not in sorts:
-        raise inp.error(("default_sort",), f"Unknown default_sort: {name!r}")
-    return sorts, sorts[name]
+    return sorts, _known_sort(inp, ("default_sort",), name, sorts, f"Unknown default_sort: {name!r}")
 
 
 def _parse_param(inp: _Input, path, spec, sorts: Dict[str, Sort], default: Sort,
@@ -230,9 +237,7 @@ def _parse_param(inp: _Input, path, spec, sorts: Dict[str, Sort], default: Sort,
             raise inp.error(path, f"parameter {name!r} has sort Reaction, but only an action "
                                   "with reactions has one")
         return Var(name, REACTION)
-    if sort_name not in sorts:
-        raise inp.error(path, f"Unknown sort {sort_name!r} for parameter {name!r}")
-    return Var(name, sorts[sort_name])
+    return Var(name, _known_sort(inp, path, sort_name, sorts, f"Unknown sort {sort_name!r} for parameter {name!r}"))
 
 
 def _params(inp: _Input, path, specs, sorts, default, reaction: bool = False) -> Tuple[Var, ...]:
@@ -287,8 +292,13 @@ def _only_reaction(formula: Formula, var: Var) -> bool:
     return False
 
 
-def load_theory(source: str | Path | dict | Located, *, strict: bool = False) -> BasicActionTheory:
+def load_theory(source: str | Path | dict | Located, *, strict: bool = False,
+                numbers: bool = True) -> BasicActionTheory:
     """Load a theory from a YAML file (or a dict, or a :class:`Located`).
+
+    With ``numbers=False`` the theory has no sort ``Number``, and every use of it, of an
+    integer, of the order or of arithmetic is an error; the same holds for what is read
+    over the theory afterwards (mappings, instances, formulas over its signature).
 
     Returns a :class:`NondeterministicActionTheory` if some action has reactions,
     a :class:`BasicActionTheory` otherwise. Raises :class:`LoadError`."""
@@ -298,7 +308,7 @@ def load_theory(source: str | Path | dict | Located, *, strict: bool = False) ->
         for key in data:
             if key not in THEORY_KEYS:
                 raise inp.error((key,), f"unknown key {key!r}", key=True)
-    sorts, default_sort = _build_sorts(inp)
+    sorts, default_sort = _build_sorts(inp, numbers)
 
     actions = list(inp.entries("actions", strict))
     nondeterministic = any(entry.get("reactions") is not None for _, entry in actions)
@@ -338,8 +348,8 @@ def load_theory(source: str | Path | dict | Located, *, strict: bool = False) ->
     for path, entry in inp.entries("functional_fluents", strict):
         params = _params(inp, path + ("params",), entry.get("params"), sorts, default_sort)
         result_name = entry.get("result", NUMBER.name)
-        if result_name not in sorts:
-            raise inp.error(path + ("result",), f"Unknown result sort {result_name!r} for {entry['name']!r}")
+        _known_sort(inp, path + (("result",) if "result" in entry else ()), result_name, sorts,
+                    f"Unknown result sort {result_name!r} for {entry['name']!r}")
         try:
             theory.register_functional_fluent(
                 FunctionalFluentSymbol(entry["name"], tuple(p.sort for p in params), sorts[result_name]))
@@ -358,8 +368,8 @@ def load_theory(source: str | Path | dict | Located, *, strict: bool = False) ->
     reaction_names = {r.name for rs in getattr(theory, "reactions", {}).values() for r in rs}
     for path, entry in inp.entries("constants", strict):
         sort_name = entry.get("sort", default_sort.name)
-        if sort_name not in sorts:
-            raise inp.error(path + ("sort",), f"Unknown sort {sort_name!r} for constant {entry['name']!r}")
+        _known_sort(inp, path + ("sort",), sort_name, sorts,
+                    f"Unknown sort {sort_name!r} for constant {entry['name']!r}")
         if strict and entry["name"] in constants:
             raise inp.error(path + ("name",), f"constant {entry['name']!r} is declared twice")
         if entry["name"] in reaction_names:

@@ -5,11 +5,13 @@ a query, which must not depend on what Z3 built before."""
 
 import random
 import pytest
+import z3
 
 from sitkit.io.loader import load_theory
 from sitkit.io.parsing.formula_parser import parse_formula
 from sitkit.io.parsing.signature import Signature
-from sitkit.ground.sample import atoms_over, initial_states
+from sitkit.ground import GroundingError
+from sitkit.ground.sample import EXHAUSTED, LIMIT, STOPPED, atoms_over, initial_states, objects_of_sizes, sizes_by_total
 from sitkit.sitcalc.finite import holds
 from sitkit.sitcalc.prefix import analyse, one_point
 from sitkit.sitcalc.simplification import simplify
@@ -147,6 +149,101 @@ def test_fixed_atoms_are_respected(shop):
     assert list(initial_states(shop, objects, fixed=none)) == []
 
 
+# A theory with a constant: the kitchen is where every tray starts.
+KITCHEN = """
+theory: kitchen
+sorts: [Tray, Place]
+default_sort: Tray
+constants:
+  - { name: kitchen, sort: Place }
+actions:
+  - { name: move, params: [t, p:Place] }
+fluents:
+  - { name: at, params: [t, p:Place] }
+preconditions:
+  move: true
+effects:
+  - { action: move, fluent: "at(t, p)" }
+initial:
+  - forall t. at(t, kitchen)
+"""
+
+
+def _load(tmp_path, text, name="theory.yaml"):
+    path = tmp_path / name
+    path.write_text(text)
+    return load_theory(path, strict=True)
+
+
+@pytest.fixture
+def kitchen(tmp_path):
+    return _load(tmp_path, KITCHEN)
+
+
+def _end(generator):
+    """The states given and the reason of the end."""
+    states = []
+    while True:
+        try:
+            states.append(next(generator))
+        except StopIteration as stop:
+            return states, stop.value
+
+
+def test_initial_states_say_why_they_end(shop, monkeypatch):
+    objects = objects_of_sizes(shop, {"Board": 1, "Memory": 1})
+    states, why = _end(initial_states(shop, objects, limit=50))
+    assert states and why == EXHAUSTED
+    assert _end(initial_states(shop, objects, limit=1)) == (states[:1], LIMIT)
+    assert _end(initial_states(shop, objects, deadline=0.0)) == ([], STOPPED)
+    monkeypatch.setattr(z3.Solver, "check", lambda self, *a: z3.unknown)      # an unknown is not an end
+    assert _end(initial_states(shop, objects)) == ([], STOPPED)
+
+
+@pytest.mark.parametrize("rng", [None, random.Random(1)], ids=["plain", "random"])
+def test_initial_states_leave_out_the_excluded_ones_and_their_images(shop, rng):
+    objects = objects_of_sizes(shop, {"Board": 1, "Memory": 2})
+    every, _ = _end(initial_states(shop, objects, limit=1000, rng=rng))
+    rest, why = _end(initial_states(shop, objects, limit=1000, rng=rng, exclude=every[:3]))
+    assert why == EXHAUSTED and set(rest) == set(every[3:])
+    m1, m2 = objects["Memory"]
+    swap = {m1: m2, m2: m1}
+
+    def images(state):
+        return {state, frozenset((a[0], *(swap.get(x, x) for x in a[1:])) for a in state)}
+    classes = {frozenset(images(s)) for s in every}
+    assert len(classes) < len(every)
+    one_each, why = _end(initial_states(shop, objects, limit=1000, rng=rng, images=images))
+    assert why == EXHAUSTED and len(one_each) == len(classes) and {frozenset(images(s)) for s in one_each} == classes
+    rest, _ = _end(initial_states(shop, objects, limit=1000, rng=rng, images=images, exclude=one_each[:1]))
+    assert {frozenset(images(s)) for s in rest} == classes - {frozenset(images(one_each[0]))}
+
+
+def test_initial_states_need_the_constants_of_the_theory(kitchen):
+    # regression: without kitchen among the places its atoms were false, and no
+    # initial state existed, silently
+    with pytest.raises(GroundingError, match="kitchen:Place"):
+        list(initial_states(kitchen, {"Tray": ["t1"], "Place": ["place1", "place2"]}))
+    states = list(initial_states(kitchen, {"Tray": ["t1"], "Place": ["kitchen", "place2"]}, limit=5))
+    assert states and all(("at", "t1", "kitchen") in s for s in states)
+
+
+def test_objects_of_sizes_put_the_constants_first(kitchen):
+    assert objects_of_sizes(kitchen, {"Tray": 2, "Place": 2}) == {"Tray": ("tray1", "tray2"),
+                                                                   "Place": ("kitchen", "place2")}
+    assert objects_of_sizes(kitchen, {"Tray": 1, "Place": 0}) == {"Tray": ("tray1",), "Place": ("kitchen",)}
+    assert list(initial_states(kitchen, objects_of_sizes(kitchen, {"Tray": 1, "Place": 1}), limit=1))
+
+
+def test_sizes_by_total_increase_and_respect_the_constants(kitchen, shop, tmp_path):
+    shapes = list(sizes_by_total(shop, 2))
+    assert shapes == [{"Board": 1, "Memory": 1}, {"Board": 1, "Memory": 2}, {"Board": 2, "Memory": 1},
+                      {"Board": 2, "Memory": 2}]
+    two = _load(tmp_path, KITCHEN.replace("  - { name: kitchen, sort: Place }",
+                                      "  - { name: kitchen, sort: Place }\n  - { name: hall, sort: Place }"))
+    assert all(s["Place"] >= 2 for s in sizes_by_total(two, 3))
+
+
 # --- minimization -------------------------------------------------------------
 
 def test_minimization_goes_on_until_no_object_can_be_removed(shop):
@@ -186,3 +283,38 @@ def test_canonical_names_are_renamed_in_order_and_one_to_one():
     text = "(let (($x41 (p a!7))) (and $x41 (q b_1!3) (r a!7) $x41))"
     assert canonical_smtlib(text) == "(let (($x0 (p a!1))) (and $x0 (q b_1!2) (r a!1) $x0))"
     assert canonical_smtlib(canonical_smtlib(text)) == canonical_smtlib(text)
+
+
+def test_objects_of_sizes_never_repeat_a_name(tmp_path):
+    # tray1 is a place, and Tray2 a sort whose first object would be tray21, as
+    # the 21st tray
+    text = KITCHEN.replace("sorts: [Tray, Place]", "sorts: [Tray, Place, Tray2]").replace(
+        "name: kitchen, sort: Place }", "name: kitchen, sort: Place }\n  - { name: tray1, sort: Place }")
+    theory = _load(tmp_path, text)
+    objects = objects_of_sizes(theory, {"Tray": 22, "Place": 3, "Tray2": 2}, reserved=["tray3"])
+    names = [n for ns in objects.values() for n in ns]
+    assert len(names) == len(set(names)) and "tray3" not in names
+    assert {s: len(ns) for s, ns in objects.items()} == {"Tray": 22, "Place": 3, "Tray2": 2}
+    assert objects["Place"][:2] == ("kitchen", "tray1")
+
+
+def test_initial_states_stop_at_a_deadline(kitchen):
+    objects = objects_of_sizes(kitchen, {"Tray": 2, "Place": 2})
+    assert list(initial_states(kitchen, objects, limit=3))
+    assert list(initial_states(kitchen, objects, limit=3, deadline=0.0)) == []
+
+
+def test_the_inductive_subset_stops_at_the_deadline_and_keeps_nothing(shop):
+    from time import perf_counter
+    from sitkit.smt.invariants import inductive_subset
+    from sitkit.sitcalc.formulas import Top
+    from sitkit.smt.session import Session
+    theory = shop
+    kept, dropped = inductive_subset(theory, [Top()])
+    assert kept == [Top()] and dropped == []
+    session = Session(theory)
+    kept, dropped = inductive_subset(theory, [Top()], session=session, deadline=perf_counter() - 1)
+    assert kept == [] and session.queries == 0
+    assert [(d.formula, d.status, d.reason, d.action) for d in dropped] == [(Top(), "unknown", "deadline", "")]
+    kept, _ = inductive_subset(theory, [Top()], session=session, deadline=perf_counter() + 60)
+    assert kept == [Top()] and session.queries > 0
