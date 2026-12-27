@@ -100,11 +100,12 @@ class Session:
     which are suppressed). Every formula is simplified first
 (:func:`sitkit.sitcalc.simplification.simplify`), so equalities between actions
 are reduced to equalities between their arguments. One encoder is shared by all
-checks."""
+checks. ``seed``: the random seed of Z3; 0 leaves its default."""
 
     def __init__(self, theory, background: Iterable[Formula] = (), *, timeout_ms: int = 60000,
-                 sorts: Sequence[str] = ()):
+                 sorts: Sequence[str] = (), seed: int = 0):
         self.theory = theory
+        self.seed = seed
         self.encoder = Z3Encoder(theory)
         self.background = tuple(_suppressed(f) for f in background)
         self.timeout_ms = timeout_ms
@@ -126,6 +127,8 @@ checks."""
             return Answer(UNKNOWN, reason=f"not encodable: {exc}", seconds=perf_counter() - start)
         solver = z3.Solver()
         solver.set("timeout", self.timeout_ms)
+        if self.seed:
+            solver.set("random_seed", self.seed)
         solver.add(*self.encoder.una_constraints(), *encoded)
         result = solver.check()
         if result == z3.unsat:

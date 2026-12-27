@@ -114,7 +114,7 @@ def _z3(p, var):
 def initial_states(theory, objects: Mapping[str, Sequence[str]], *, fixed: Optional[Dict[tuple, bool]] = None,
                    extra: Iterable = (), limit: int = 10, rng: Optional[random.Random] = None,
                    p_true: float = 0.3, timeout_ms: int = 60000, deadline: Optional[float] = None,
-                   exclude: Iterable[frozenset] = (), images=None) -> Iterator[frozenset]:
+                   exclude: Iterable[frozenset] = (), images=None, seed: int = 0) -> Iterator[frozenset]:
     """Up to ``limit`` distinct initial states over ``objects``: sets of true atoms
     that satisfy the initial and typing axioms of ``theory``, the ``fixed`` atom
     values and the ``extra`` formulas (over the same symbols). Raises
@@ -129,7 +129,8 @@ def initial_states(theory, objects: Mapping[str, Sequence[str]], *, fixed: Optio
 
     ``exclude``: states not to give. ``images``: a function from a state to the states
     that count as the same (its images under a renaming of the objects, say), which are
-    then not given either; also applied to those in ``exclude``."""
+    then not given either; also applied to those in ``exclude``. ``seed``: the random seed
+    of Z3 (``rng`` only chooses the atoms); 0 leaves its default."""
     missing = missing_constants(theory, objects)
     if missing:
         raise GroundingError(f"the objects lack the constants {', '.join(missing)} of the theory")
@@ -143,6 +144,8 @@ def initial_states(theory, objects: Mapping[str, Sequence[str]], *, fixed: Optio
         return variables[key]
     solver = z3.Solver()
     solver.set("timeout", timeout_ms)
+    if seed:
+        solver.set("random_seed", seed)
     for axiom in (*theory.initial_axioms, *theory.typing_axioms, *extra):
         solver.add(_z3(ground_formula(suppress_situation(axiom), objects, names, frozenset()), var))
     for key, value in (fixed or {}).items():

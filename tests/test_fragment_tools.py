@@ -13,6 +13,7 @@ from sitkit.io.parsing.signature import Signature
 from sitkit.ground import GroundingError
 from sitkit.ground.sample import EXHAUSTED, LIMIT, STOPPED, atoms_over, initial_states, objects_of_sizes, sizes_by_total
 from sitkit.sitcalc.finite import holds
+from sitkit.sitcalc.formulas import Top
 from sitkit.sitcalc.prefix import analyse, one_point
 from sitkit.sitcalc.simplification import simplify
 from sitkit.sitcalc.terms import Sort, Var
@@ -318,3 +319,21 @@ def test_the_inductive_subset_stops_at_the_deadline_and_keeps_nothing(shop):
     assert [(d.formula, d.status, d.reason, d.action) for d in dropped] == [(Top(), "unknown", "deadline", "")]
     kept, _ = inductive_subset(theory, [Top()], session=session, deadline=perf_counter() + 60)
     assert kept == [Top()] and session.queries > 0
+
+
+def test_the_seed_of_z3_is_set_only_when_given(shop, monkeypatch):
+    seen = []
+    original = z3.Solver.set
+
+    def spy(self, *args, **keys):
+        if args and args[0] == "random_seed":
+            seen.append(args[1])
+        return original(self, *args, **keys)
+    monkeypatch.setattr(z3.Solver, "set", spy)
+    objects = objects_of_sizes(shop, {s: 2 for s in shop.sorts})
+    first = set(initial_states(shop, objects, limit=1000))
+    default = Session(shop)
+    assert default.check(Top()).status == "sat" and not seen
+    assert set(initial_states(shop, objects, limit=1000, seed=4)) == first and set(seen) == {4}
+    seen.clear()
+    assert Session(shop, seed=9).check(Top()).status == "sat" and set(seen) == {9}

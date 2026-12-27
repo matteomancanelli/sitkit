@@ -30,6 +30,7 @@ All notable changes to SitKit are listed here. Versions follow
 - `sitkit.smt.invariants.preservation_violation` and `theory_actions`: the query that an action preserves a formula, as `inductive_subset` checks it.
 - `sitkit.ground.sample.initial_states`: initial states over given objects that satisfy the initial and typing axioms; `exclude` and `images` leave out states already seen and those that are the same up to a renaming, and the generator returns whether the states are over (`EXHAUSTED`) or a limit was met (`LIMIT`, `STOPPED`).
 - `sitkit.sitcalc.clauses`: candidate invariants (clauses, existential conjunctions, `forall x. (C | exists y. D)`) enumerated up to renaming, subsumption, `minimal` and `weakenings`; `sitkit.ground.stateset.StateSet`; `sitkit.sitcalc.finite.embeds`; `sitkit.smt.invariants.houdini` with `stop_on_drop` and `deadline`; `Session.check_by`, a check that ends by a deadline; `inductive_subset` with `session` and `deadline`; `sitkit.ground.sample.objects_of_sizes`, `sizes_by_total` and `missing_constants`.
+- `Session(seed=...)` and `initial_states(seed=...)`: the random seed of Z3; 0, the default, does not set it.
 - `sitkit.smt.session`: `minimize` and `Session.minimize` shrink a structure; `Session.smtlib` writes a query in SMT-LIB, the same text whatever Z3 built before (`canonical_smtlib`).
 
 ### Changed
