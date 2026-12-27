@@ -22,6 +22,7 @@ All notable changes to SitKit are listed here. Versions follow
 - Instances and grounding (`sitkit.ground`): YAML instances (`objects`, `init`, `goal`, `hl_goal`) with positions in errors and `violated_axioms`; propositional formulas over ground atoms; `ground_theory` for BATs and NDBATs with conditional effects and an optional pruning by rigid unary conjuncts; `expand_program`, `expand_bindings` and `execute` for iteration-free programs. `sitkit.pddl.theory.problem_to_instance_data` turns a PDDL problem into an instance.
 - `sitkit.abstraction.warnings.mapping_warnings`: images of high-level fluents that can hold outside their high-level type.
 - `sitkit.smt.session`: `Session`, three-valued satisfiability checks with a background; a satisfiable answer carries a finite `Structure` checked with `finite.holds`, and a model that fails the check gives `unknown`.
+- Deadlines hold also while a countermodel is read, checked and minimized: `deadline` in `finite.holds` (which raises `DeadlineReached`), `Structure.holds` and `minimize`; `Session.check_by` and `houdini` use it.
 - `sitkit.sitcalc.primed`: primed copies of the fluents and `match_formula`.
 - `sitkit.golog.restriction`: `patterns`, `pattern_actions`, `restrict` (the restriction of a program to a sequence of system actions) and `system_program`; `regress_through_agent_program`.
 - `sitkit.smt.invariants.inductive_subset`: the candidates that every action preserves, dropped one at a time and rechecked.

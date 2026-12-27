@@ -12,6 +12,7 @@ constraints, and by set-based interpreters.
 
 from __future__ import annotations
 
+from time import perf_counter
 from typing import Dict, Iterable, Mapping, Sequence
 
 from .formulas import (
@@ -21,14 +22,20 @@ from .formulas import (
 from .substitution import free_object_vars
 from .terms import Var, Const
 
-__all__ = ["holds", "embeds"]
+__all__ = ["DeadlineReached", "holds", "embeds"]
+
+
+class DeadlineReached(Exception):
+    """The time ended before the answer."""
 
 
 def holds(formula: Formula, objects: Mapping[str, Sequence[str]], atoms: Iterable[tuple],
-          env: Mapping[Var, str] | None = None) -> bool:
+          env: Mapping[Var, str] | None = None, deadline: float | None = None) -> bool:
     """Is ``formula`` true in the state with ``objects`` (sort name -> object names)
-    and true ``atoms``? Free variables take their values from ``env``."""
-    return _holds(formula, objects, set(atoms), dict(env or {}))
+    and true ``atoms``? Free variables take their values from ``env``. Raises
+    :class:`DeadlineReached` when it is not known at ``deadline`` (a
+    ``time.perf_counter()`` value)."""
+    return _holds(formula, objects, set(atoms), dict(env or {}), deadline)
 
 
 def embeds(small_objects: Mapping[str, Sequence[str]], small_atoms: Iterable[tuple],
@@ -100,7 +107,7 @@ def _value(term, env):
     raise ValueError(f"cannot evaluate the term {term!r} in a finite state")
 
 
-def _holds(f, objects, atoms, env: Dict[Var, str]) -> bool:
+def _holds(f, objects, atoms, env: Dict[Var, str], deadline=None) -> bool:
     if isinstance(f, Top):
         return True
     if isinstance(f, Bottom):
@@ -110,22 +117,22 @@ def _holds(f, objects, atoms, env: Dict[Var, str]) -> bool:
     if isinstance(f, Eq):
         return _value(f.left, env) == _value(f.right, env)
     if isinstance(f, Not):
-        return not _holds(f.body, objects, atoms, env)
+        return not _holds(f.body, objects, atoms, env, deadline)
     if isinstance(f, And):
-        return all(_holds(p, objects, atoms, env) for p in f.parts)
+        return all(_holds(p, objects, atoms, env, deadline) for p in f.parts)
     if isinstance(f, Or):
-        return any(_holds(p, objects, atoms, env) for p in f.parts)
+        return any(_holds(p, objects, atoms, env, deadline) for p in f.parts)
     if isinstance(f, Implies):
-        return (not _holds(f.left, objects, atoms, env)) or _holds(f.right, objects, atoms, env)
+        return (not _holds(f.left, objects, atoms, env, deadline)) or _holds(f.right, objects, atoms, env, deadline)
     if isinstance(f, Iff):
-        return _holds(f.left, objects, atoms, env) == _holds(f.right, objects, atoms, env)
+        return _holds(f.left, objects, atoms, env, deadline) == _holds(f.right, objects, atoms, env, deadline)
     if isinstance(f, Exists):
         plan = _plan(f, f.body, negate=False)
-        return _search(plan, 0, objects, atoms, env)
+        return _search(plan, 0, objects, atoms, env, deadline)
     if isinstance(f, Forall):
         # forall x. phi  ==  not exists x. not phi
         plan = _plan(f, f.body, negate=True)
-        return not _search(plan, 0, objects, atoms, env)
+        return not _search(plan, 0, objects, atoms, env, deadline)
     raise ValueError(f"cannot evaluate {type(f).__name__} in a finite state")
 
 
@@ -190,9 +197,11 @@ def _plan(node, body, negate: bool) -> tuple:
     return plan
 
 
-def _search(plan, k, objects, atoms, env) -> bool:
+def _search(plan, k, objects, atoms, env, deadline=None) -> bool:
+    if deadline is not None and perf_counter() > deadline:
+        raise DeadlineReached
     order, checks, fixes = plan
-    if not all(_holds(p, objects, atoms, env) for p in checks[k]):
+    if not all(_holds(p, objects, atoms, env, deadline) for p in checks[k]):
         return False
     if k == len(order):
         return True
@@ -207,7 +216,7 @@ def _search(plan, k, objects, atoms, env) -> bool:
     try:
         for value in candidates:
             env[v] = value
-            if _search(plan, k + 1, objects, atoms, env):
+            if _search(plan, k + 1, objects, atoms, env, deadline):
                 return True
         return False
     finally:

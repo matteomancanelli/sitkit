@@ -397,3 +397,56 @@ def test_a_query_cut_by_the_deadline_drops_no_candidate(gripper, monkeypatch):
     # with time to spare the unknown is the solver's, and the candidates are dropped
     out = houdini(session, candidates, [], deadline=perf_counter() + 1000)
     assert not out.stopped and out.unknown == 3 and out.kept == []
+
+
+def _slow_model(monkeypatch, seconds):
+    """Reading a model takes ``seconds`` more, as with a large one."""
+    import time
+    from sitkit.smt import session as module
+    read = module.structure_of
+
+    def slow(*args):
+        out = read(*args[:3])
+        time.sleep(seconds)
+        return out
+    monkeypatch.setattr(module, "structure_of", slow)
+
+
+def test_reading_and_checking_a_countermodel_end_at_the_deadline(gripper, monkeypatch):
+    from time import perf_counter
+    from sitkit.smt.session import LATE, SAT
+    formula = suppress_situation(gripper.initial_axioms[0])
+    session = Session(gripper)
+    assert session.check_by(perf_counter() + 60, formula)[0].status == SAT
+    _slow_model(monkeypatch, 0.5)
+    answer, shortened = session.check_by(perf_counter() + 0.4, formula)
+    assert (answer.status, answer.reason, shortened) == (UNKNOWN, LATE, True)
+    # also when the limit of the query is lower than what is left
+    session.timeout_ms = 300
+    answer, shortened = session.check_by(perf_counter() + 0.4, formula)
+    assert (answer.reason, shortened, session.timeout_ms) == (LATE, True, 300)
+    assert session.check(formula).status == SAT       # no deadline is left behind
+
+
+def test_houdini_drops_nothing_for_a_countermodel_that_it_has_no_time_to_check(gripper, monkeypatch):
+    from time import perf_counter
+    v = Vocabulary.of(gripper)
+    formulas = [c.formula(gripper) for c in clauses(v, 1, 2)[0]]
+    assert houdini(Session(gripper), formulas, _transitions(gripper), stop_on_drop=True).dropped
+    _slow_model(monkeypatch, 0.5)
+    out = houdini(Session(gripper), formulas, _transitions(gripper), deadline=perf_counter() + 0.4)
+    assert out.stopped and not out.dropped and out.kept == list(range(len(formulas)))
+
+
+def test_the_evaluation_of_a_formula_ends_at_the_deadline():
+    from time import perf_counter
+    from sitkit.sitcalc.finite import DeadlineReached, holds
+    from sitkit.sitcalc.formulas import Eq, Forall, Or
+    from sitkit.sitcalc.terms import Sort, Var
+    thing = Sort("Thing")
+    xs = tuple(Var(f"x{i}", thing) for i in range(5))
+    objects = {"Thing": [f"o{i}" for i in range(4)]}
+    formula = Forall(xs, Or((Eq(xs[0], xs[0]), Eq(xs[1], xs[2]))))
+    assert holds(formula, objects, ()) and holds(formula, objects, (), deadline=perf_counter() + 60)
+    with pytest.raises(DeadlineReached):
+        holds(formula, objects, (), deadline=perf_counter() - 1)

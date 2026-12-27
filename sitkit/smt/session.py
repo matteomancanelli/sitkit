@@ -29,7 +29,7 @@ import re
 
 import z3
 
-from sitkit.sitcalc.finite import holds
+from sitkit.sitcalc.finite import DeadlineReached, holds
 from sitkit.sitcalc.formulas import Formula
 from sitkit.sitcalc.simplification import simplify
 from sitkit.sitcalc.substitution import free_object_vars
@@ -42,6 +42,8 @@ __all__ = ["canonical_smtlib", "minimize", "Structure", "Answer", "Session", "SA
 
 SAT, UNSAT, UNKNOWN = "sat", "unsat", "unknown"
 
+LATE = "the deadline came while the countermodel was read or checked"
+
 
 @dataclass(frozen=True)
 class Structure:
@@ -52,9 +54,10 @@ class Structure:
     atoms: frozenset
     env: Mapping[Var, str] = field(default_factory=dict)
 
-    def holds(self, formula: Formula, env: Mapping[Var, str] | None = None) -> bool:
-        """Is ``formula`` true here (free variables from ``env``, else from the query)?"""
-        return holds(formula, self.objects, self.atoms, {**self.env, **(env or {})})
+    def holds(self, formula: Formula, env: Mapping[Var, str] | None = None, deadline: float | None = None) -> bool:
+        """Is ``formula`` true here (free variables from ``env``, else from the query)?
+        Raises :class:`sitkit.sitcalc.finite.DeadlineReached` at ``deadline``."""
+        return holds(formula, self.objects, self.atoms, {**self.env, **(env or {})}, deadline)
 
     def size(self) -> int:
         """The number of objects."""
@@ -115,6 +118,7 @@ checks. ``seed``: the random seed of Z3; 0 leaves its default."""
         names |= {s.name for ss in getattr(theory, "predicates", {}).values() for s in ss}
         self.sorts = sorted(n for n in names if n != NUMBER.name)
         self.queries = 0
+        self._deadline: Optional[float] = None       # of the query going on, by check_by
 
     def check(self, *formulas: Formula) -> Answer:
         """Is the background together with ``formulas`` satisfiable?"""
@@ -136,15 +140,20 @@ checks. ``seed``: the random seed of Z3; 0 leaves its default."""
         if result != z3.sat:
             return Answer(UNKNOWN, reason=solver.reason_unknown(), seconds=perf_counter() - start)
         try:
-            structure = structure_of(solver.model(), self.encoder, self.sorts)
+            structure = structure_of(solver.model(), self.encoder, self.sorts, self._deadline)
             free = set().union(*(free_object_vars(f) for f in formulas)) if formulas else set()
             structure = Structure(structure.objects, structure.atoms,
                                   {v: o for v, o in structure.env.items() if v in free})
+        except DeadlineReached:
+            return Answer(UNKNOWN, reason=LATE, seconds=perf_counter() - start)
         except Exception as exc:        # never an exception: the outcome is unknown
             return Answer(UNKNOWN, reason=f"the model cannot be read as a finite structure: {exc!r}",
                           seconds=perf_counter() - start)
         try:
-            failed = next((f for f in (*self.background, *formulas) if not structure.holds(f)), None)
+            failed = next((f for f in (*self.background, *formulas) if not structure.holds(f, deadline=self._deadline)),
+                          None)
+        except DeadlineReached:
+            return Answer(UNKNOWN, reason=LATE, seconds=perf_counter() - start)
         except Exception as exc:
             return Answer(UNKNOWN, reason=f"the countermodel cannot be checked: {exc!r}",
                           seconds=perf_counter() - start)
@@ -156,20 +165,23 @@ checks. ``seed``: the random seed of Z3; 0 leaves its default."""
     def check_by(self, deadline: Optional[float], *formulas: Formula) -> Tuple[Answer, bool]:
         """``check(*formulas)`` with the time limit cut to what is left before
         ``deadline`` (a ``time.perf_counter()`` value, or ``None``): the answer, and
-        whether the limit was cut (an unknown answer may then be due to that)."""
-        limit = self.timeout_ms
-        left = None if deadline is None else max(1, int(1000 * (deadline - perf_counter())))
-        if left is None or left >= limit:
+        whether the limit was cut (an unknown answer may then be due to that). Reading and
+        checking the countermodel, which for a large one take longer than the solver, end at
+        ``deadline`` too: the answer is then unknown, and counts as cut."""
+        if deadline is None:
             return self.check(*formulas), False
-        self.timeout_ms = left
+        limit = self.timeout_ms
+        left = max(1, int(1000 * (deadline - perf_counter())))
+        self.timeout_ms, self._deadline = min(left, limit), deadline
         try:
-            return self.check(*formulas), True
+            answer = self.check(*formulas)
         finally:
-            self.timeout_ms = limit
+            self.timeout_ms, self._deadline = limit, None
+        return answer, left < limit or answer.reason == LATE
 
-    def minimize(self, structure: Structure, *formulas: Formula) -> Structure:
+    def minimize(self, structure: Structure, *formulas: Formula, deadline: Optional[float] = None) -> Structure:
         """:func:`minimize` with the background of the session and ``formulas``."""
-        return minimize(structure, (*self.background, *(_suppressed(f) for f in formulas)))
+        return minimize(structure, (*self.background, *(_suppressed(f) for f in formulas)), deadline=deadline)
 
     def smtlib(self, *formulas: Formula) -> str:
         """The query ``check(*formulas)`` in SMT-LIB 2, for another solver: the
@@ -190,12 +202,14 @@ checks. ``seed``: the random seed of Z3; 0 leaves its default."""
         return self.check(*premises, Not(_suppressed(formula)))
 
 
-def minimize(structure: Structure, formulas: Sequence[Formula], keep: Iterable[str] = ()) -> Structure:
+def minimize(structure: Structure, formulas: Sequence[Formula], keep: Iterable[str] = (),
+             deadline: Optional[float] = None) -> Structure:
     """A substructure of ``structure`` that still satisfies ``formulas``, from which
     no object can be removed: objects are removed one at a time (never the last of
     its sort, a constant, a value of the environment or one in ``keep``) while
     every formula still holds. For an ``exists* forall*`` conjunction the result has
-    at most one object per existential variable and constant (and per empty sort)."""
+    at most one object per existential variable and constant (and per empty sort).
+    Raises :class:`sitkit.sitcalc.finite.DeadlineReached` at ``deadline``."""
     fixed = set(keep) | set(structure.env.values())
     objects = {s: list(v) for s, v in structure.objects.items()}
     atoms = set(structure.atoms)
@@ -210,7 +224,7 @@ def minimize(structure: Structure, formulas: Sequence[Formula], keep: Iterable[s
                 kept = frozenset(a for a in atoms if o not in a[1:])
                 candidate = Structure(trial, kept, structure.env)
                 try:
-                    ok = all(candidate.holds(f) for f in formulas)
+                    ok = all(candidate.holds(f, deadline=deadline) for f in formulas)
                 except ValueError:
                     ok = False
                 if ok:
@@ -220,9 +234,11 @@ def minimize(structure: Structure, formulas: Sequence[Formula], keep: Iterable[s
     return Structure({s: tuple(v) for s, v in objects.items()}, frozenset(atoms), structure.env)
 
 
-def structure_of(model: z3.ModelRef, encoder: Z3Encoder, sorts: Sequence[str] = ()) -> Structure:
+def structure_of(model: z3.ModelRef, encoder: Z3Encoder, sorts: Sequence[str] = (),
+                 deadline: Optional[float] = None) -> Structure:
     """The finite structure of a Z3 model over the symbols ``encoder`` has seen.
-    ``sorts``: sort names that must appear, with one object if the model has none."""
+    ``sorts``: sort names that must appear, with one object if the model has none.
+    Raises :class:`sitkit.sitcalc.finite.DeadlineReached` at ``deadline``."""
     names: Dict[str, str] = {}
     objects: Dict[str, Tuple[str, ...]] = {}
     universes = {}
@@ -277,6 +293,8 @@ def structure_of(model: z3.ModelRef, encoder: Z3Encoder, sorts: Sequence[str] = 
         if pools is None:
             continue
         for combo in product(*pools):
+            if deadline is not None and perf_counter() > deadline:
+                raise DeadlineReached
             if z3.is_true(model.eval(decl(*combo), model_completion=True)):
                 atoms.add((pname, *(names[str(c)] for c in combo)))
     if encoder._funcs or encoder._func_fluents:

@@ -23,6 +23,7 @@ from time import perf_counter
 from typing import Iterable, List, Optional, Tuple
 
 from sitkit.golog.programs import PrimAction
+from sitkit.sitcalc.finite import DeadlineReached
 from sitkit.sitcalc.formulas import And, Formula, Not
 from sitkit.sitcalc.primed import prime
 from sitkit.sitcalc.simplification import simplify
@@ -129,9 +130,9 @@ def houdini(session: Session, candidates: List[Formula], transitions: Iterable[T
     the dropped candidates with weaker ones adds them before Ind goes on, so that
     every candidate is dropped against all those still alive.
 
-    With ``deadline`` (a ``time.perf_counter()`` value), no query starts after it and
-    the time limit of each one is at most what is left; when that is what stops a
-    query, no candidate is dropped for it. The result then has ``stopped`` set and
+    With ``deadline`` (a ``time.perf_counter()`` value), no query starts after it, the
+    time limit of each one is at most what is left, and the evaluation of a countermodel
+    ends there too; when that is what stops a query, no candidate is dropped for it. The result then has ``stopped`` set and
     ``kept`` is not a fixed point."""
     fluents = list(session.theory.fluents)
     post = [prime(c, fluents) for c in candidates]
@@ -162,9 +163,15 @@ def houdini(session: Session, candidates: List[Formula], transitions: Iterable[T
             return
         if answer.status == UNSAT:
             return
-        if answer.status == SAT and answer.structure is not None and _verified(answer.structure, premises, goal):
-            false = [i for i in alive if not answer.structure.holds(post[i] if primed else candidates[i])]
-            drop(false, where, "countermodel")
+        try:
+            if answer.status == SAT and answer.structure is not None and _verified(answer.structure, premises, goal,
+                                                                                   deadline):
+                false = [i for i in alive if not answer.structure.holds(post[i] if primed else candidates[i],
+                                                                        deadline=deadline)]
+                drop(false, where, "countermodel")
+                return
+        except DeadlineReached:
+            out.stopped = True
             return
         reason = answer.reason if answer.status != SAT else "the countermodel does not satisfy the query"
         if len(conclusion) == 1:
@@ -203,8 +210,11 @@ def houdini(session: Session, candidates: List[Formula], transitions: Iterable[T
     return out
 
 
-def _verified(structure: Structure, premises, goal) -> bool:
+def _verified(structure: Structure, premises, goal, deadline: Optional[float] = None) -> bool:
     try:
-        return all(structure.holds(p) for p in premises) and not all(structure.holds(g) for g in goal)
+        return (all(structure.holds(p, deadline=deadline) for p in premises)
+                and not all(structure.holds(g, deadline=deadline) for g in goal))
+    except DeadlineReached:
+        raise
     except Exception:                       # noqa: BLE001 - a structure that cannot be evaluated
         return False
