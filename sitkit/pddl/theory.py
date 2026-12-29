@@ -68,7 +68,10 @@ class TypeInfo:
     or when every type of the sort is a type of the domain or, in a partner, a
     subtype of one of its top types (``sorts`` may list types of other domains:
     a high level that lacks some describes only part of the sort). Top types
-    with predicates cover their sort only in a domain that covers it."""
+    with predicates cover their sort only in a domain that covers it.
+
+    ``predicate`` gives the predicate of each type that has one; ``whole`` gives the
+    sort of each other type, under the identifier of the type."""
 
     def __init__(self, domain: LiftedDomain, sorts: Dict[str, str], partners=(), universe=True,
                  _shared=True):
@@ -97,6 +100,8 @@ class TypeInfo:
             for k in members:
                 if k != whole or k in shared:
                     self.predicate[k] = identifier(self.spelling(k))
+        self.whole: Dict[str, str] = {
+            identifier(self.spelling(k)): self.sort(k) for k in keys if k not in self.predicate}
 
     @staticmethod
     def _keys(domain, sorts):

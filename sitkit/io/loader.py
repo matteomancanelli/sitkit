@@ -600,7 +600,8 @@ def load_mapping(block: str | Path | dict | Located, theory: BasicActionTheory, 
                  sorts: Dict[str, Sort] | None = None,
                  default_sort: Sort | None = None,
                  high: BasicActionTheory | None = None,
-                 strict: bool = False) -> RefinementMapping:
+                 strict: bool = False,
+                 whole_sorts: Dict[str, str] | None = None) -> RefinementMapping:
     """Build a :class:`RefinementMapping` whose bodies are over ``theory``'s (LL)
     signature.
 
@@ -608,7 +609,9 @@ def load_mapping(block: str | Path | dict | Located, theory: BasicActionTheory, 
     theory ``high``, every head must be an HL symbol, with its arity, and takes
     its sorts from it; with ``strict`` too, every HL symbol needs an entry unless
     the LL has a symbol with the same name and sorts (an implicit identity), and
-    unknown keys are errors. Raises :class:`LoadError`."""
+    unknown keys are errors. ``whole_sorts`` maps names of types to the sort each one
+    fills (:attr:`sitkit.pddl.theory.TypeInfo.whole`): the bodies can use them as unary
+    predicates, true on the whole sort. Raises :class:`LoadError`."""
     inp = _Input(block)
     data = inp.data
     if strict:
@@ -623,6 +626,8 @@ def load_mapping(block: str | Path | dict | Located, theory: BasicActionTheory, 
             sorts, default_sort = _signature_sorts(theory)
         sig = Signature.from_theory(theory, sorts=sorts, default_sort=default_sort)
         agent_sig = Signature.from_theory(theory, sorts=sorts, default_sort=default_sort, agent=True)
+    for s in (sig, agent_sig):
+        s.whole_sorts = {name: s.sorts[sort] for name, sort in (whole_sorts or {}).items()}
     for name in ("actions", "fluents", "agent_actions", "system_actions"):
         inp.section(name, dict, {})
 

@@ -34,6 +34,9 @@ class Signature:
     predicates: Dict[str, Tuple[Sort, ...]] = field(default_factory=dict)
     # Object constants: name -> Const.
     constants: Dict[str, Const] = field(default_factory=dict)
+    # Names of whole sorts, used as unary predicates: ``car(x)`` is true for every x of
+    # the sort. A symbol of the theory with the same name comes first.
+    whole_sorts: Dict[str, Sort] = field(default_factory=dict)
     # Names that denote situation variables (besides S0 / do(...)).
     situation_vars: frozenset[str] = frozenset({"s"})
     # Whether formulas may use the sort Number, integers, order and arithmetic.

@@ -3,6 +3,7 @@ a theory (add/delete, rigids, constants, conditional effects, oneof), typing
 axioms, text mappings, the comparison of theories and mappings, and finite
 evaluation."""
 
+import re
 from pathlib import Path
 
 import pytest
@@ -21,7 +22,7 @@ from sitkit.pddl.theory import TypeInfo, domain_to_data, domain_to_theory, initi
 from sitkit.pddl.types import type_components
 from sitkit.sitcalc.finite import holds
 from sitkit.sitcalc.formulas import (
-    Exists, Implies, Not, Predicate, SuppressedPredicateFluent, Top,
+    And, Eq, Exists, Implies, Not, Predicate, SuppressedPredicateFluent, Top,
 )
 from sitkit.sitcalc.ndbat import NondeterministicActionTheory
 from sitkit.sitcalc.regression import regress_through_program
@@ -459,6 +460,63 @@ def test_text_mapping_errors_from_the_loader_point_into_the_text():
     with pytest.raises(LoadError) as info:
         load_mapping(block, low, high=high, strict=True)
     assert (info.value.line, info.value.column) == position(text, "puhs")
+
+
+TYPED_LL = """(define (domain low) (:requirements :strips :typing)
+  (:types vehicle place - object truck - vehicle) (:constants depot - place)
+  (:predicates (at ?v - vehicle ?p - place) (free ?p - place))
+  (:action go :parameters (?v - vehicle ?p ?q - place) :precondition (at ?v ?p)
+    :effect (and (at ?v ?q) (not (at ?v ?p)) (free ?p) (not (free ?q)))))"""
+TYPED_HL = """(define (domain high) (:requirements :strips :typing) (:types vehicle place)
+  (:predicates (Parked ?v - vehicle) (Taken ?p - place))
+  (:action Return :parameters (?v - vehicle ?p - place) :precondition (Taken ?p)
+    :effect (and (Parked ?v) (not (Taken ?p)))))"""
+
+
+def typed_mapping(parked, taken, program, low_text=TYPED_LL, given=True):
+    """A mapping between the two domains above, read with the whole sorts of the low one."""
+    ld, hd = parse_domain(low_text), parse_domain(TYPED_HL)
+    sorts = type_components(ld, hd)
+    low = domain_to_theory(ld, sorts=sorts, partners=[hd])
+    high = domain_to_theory(hd, sorts=sorts, partners=[ld], universe=False)
+    types = TypeInfo(ld, sorts, (hd,)).whole
+    arg = {**{n: [s] for n, s in types.items()},
+           **{n: [s.name for s in a.arg_sorts] for n, a in {**low.actions, **low.fluents}.items()}}
+    text = (f"Predicates\nm(Parked(v)) = {parked}\nm(Taken(p)) = {taken}\n"
+            f"Actions\nm(Return(v, p)) = {program}\n")
+    block = parse_text_mapping(text, file="m.txt", names=[*theory_names(low, high), *types], arg_sorts=arg)
+    return load_mapping(block, low, high=high, strict=True, whole_sorts=types if given else None), types
+
+
+def test_a_type_that_is_a_whole_sort_is_a_predicate_that_holds_on_it():
+    m, types = typed_mapping("VEHICLE(v) & truck(v)", "exists k. place(k) & ~(k = p) & place(depot)",
+                                "\\pi q. (place(q) & ~vehicle(v))?; go(v, q, p)")
+    assert types == {"vehicle": "Vehicle", "place": "Place"}     # truck is part of a sort: a predicate, as before
+    v, k = Var("v", Sort("Vehicle")), Var("k", Sort("Place"))
+    assert m.fluents["Parked"].formula == And((Top(), Predicate("truck", (v,))))
+    taken = m.fluents["Taken"].formula
+    assert taken.vars == (k,)                                    # the type gives the sort of a bound variable
+    assert taken.body == And((Top(), Not(Eq(k, Var("p", Sort("Place")))), Top()))
+    pick = m.actions["Return"].program
+    assert pick.body.first.condition == And((Top(), Not(Top())))
+
+
+def test_a_whole_sort_as_a_predicate_checks_its_argument():
+    for parked, message in (("vehicle(depot)", "'vehicle' is the whole sort Vehicle, but its argument has sort Place"),
+                            ("vehicle(v, v)", "it takes 1 argument, got 2"), ("vehicle(w)", "Unknown symbol 'w'")):
+        with pytest.raises(LoadError, match=re.escape(message)) as info:
+            typed_mapping(parked, "free(p)", "go(v, p, p)")
+        assert (info.value.file, info.value.line) == ("m.txt", 2)
+    with pytest.raises(LoadError, match="Unknown function symbol 'vehicle'"):
+        typed_mapping("vehicle(v)", "free(p)", "go(v, p, p)", given=False)
+
+
+def test_a_symbol_of_the_theory_comes_before_a_type_of_the_same_name():
+    low = TYPED_LL.replace("(free ?p - place)", "(free ?p - place) (vehicle ?v - vehicle ?p - place)")
+    m, types = typed_mapping("exists q. vehicle(v, q)", "free(p)", "go(v, p, p)", low)
+    assert "vehicle" in types
+    v, q = Var("v", Sort("Vehicle")), Var("q", Sort("Place"))
+    assert m.fluents["Parked"].formula == Exists((q,), Predicate("vehicle", (v, q)))
 
 
 # --------------------------------------------------------------- compare

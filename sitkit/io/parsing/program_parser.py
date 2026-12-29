@@ -26,7 +26,7 @@ from sitkit.sitcalc.terms import Term
 from sitkit.golog.programs import (
     Program, Nil, PrimAction, TestFormula, Seq, Choice, Pick, if_then, if_then_else,
 )
-from .lexer import NumberError, ParseError, is_identifier
+from .lexer import NumberError, ParseError, clearest, is_identifier
 from .signature import Signature
 from .formula_parser import _Parser
 
@@ -102,18 +102,24 @@ class _ProgramParser(_Parser):
         # "(" opens a parenthesized program, unless it is a parenthesized test
         # formula "(phi)?" -- decided by the trailing '?'.
         save = self.pos
+        failed = None
         try:
             self.eat("(")
             prog = self.parse_program()
             self.eat(")")
-            if self.peek() == "?":
-                raise self.error("backtrack: parenthesized test, not program")
-            return prog
+            if self.peek() != "?":
+                return prog
         except NumberError:
             raise
-        except ParseError:
-            self.pos = save
+        except ParseError as exc:
+            failed = exc
+        self.pos = save
+        try:
             return self.parse_test()
+        except NumberError:
+            raise
+        except ParseError as exc:
+            raise (clearest(failed, exc) if failed else exc) from None
 
     def parse_prim_action(self) -> Program:
         name = self.eat_name()

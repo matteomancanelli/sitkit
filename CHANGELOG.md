@@ -16,6 +16,8 @@ All notable changes to SitKit are listed here. Versions follow
 - Lifted PDDL (`sitkit.pddl.lifted`, `sitkit.pddl.types`, `sitkit.pddl.theory`): domains and problems read with positions and case-preserving names, conditional effects (`forall`, `when`) and `oneof`; types to sorts by connected components, with type predicates and guards, also across two levels (`partners`, `universe`); translation into a BAT or an NDBAT; `initial_state` of a problem.
 - Typing axioms: `BasicActionTheory.typing_axioms`, YAML key `typing`, kept apart from the initial axioms; printed and serialized.
 - Text mappings (`sitkit.io.text_mapping`): the notation `m(A(x)) = ...`, with `ma`/`ms`, read into mapping data with positions; `Located` can carry positions for non-YAML sources.
+- `load_mapping(whole_sorts=...)`, `Signature.whole_sorts` and `TypeInfo.whole`: a type that is a whole sort can be used as a unary predicate in the bodies of a mapping, true on its sort; on a term of another sort it is an error with its position.
+- Parse errors inside parentheses: when a text can be read in two ways and neither works, the error is that of the reading that gets further. What is accepted does not change.
 - `sitkit.compare`: compare two theories (signature, equivalent axioms) and two mappings (fluent images, regressions through the programs), with renamed reactions; an unknown answer is a difference.
 - `sitkit.sitcalc.finite.holds`: a formula in one finite state, without a solver.
 - Examples: the jam door in PDDL with `oneof`, and its mapping in text.

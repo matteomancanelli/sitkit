@@ -13,7 +13,7 @@ from __future__ import annotations
 import re
 
 __all__ = [
-    "ParseError", "KEYWORDS", "tokenize", "tokenize_spans", "is_identifier", "is_integer",
+    "ParseError", "clearest", "KEYWORDS", "tokenize", "tokenize_spans", "is_identifier", "is_integer",
 ]
 
 
@@ -26,6 +26,12 @@ class ParseError(ValueError):
     def __init__(self, message: str, offset: int | None = None):
         super().__init__(message)
         self.offset = offset
+
+
+def clearest(first: ParseError, second: ParseError) -> ParseError:
+    """The error to report when a text fails in both of its two readings: the one that
+    got further, or the first reading when they stop at the same place."""
+    return second if (second.offset or 0) > (first.offset or 0) else first
 
 
 NO_NUMBERS = "numbers are not supported here"

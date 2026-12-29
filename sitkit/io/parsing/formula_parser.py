@@ -27,7 +27,7 @@ from sitkit.sitcalc.formulas import (
     Formula, Top, Bottom, Predicate, SuppressedPredicateFluent, PredicateFluent,
     Poss, Eq, Comparison, Not, And, Or, Implies, Iff, Forall, Exists,
 )
-from .lexer import NumberError, ParseError, tokenize_spans, is_identifier, is_integer
+from .lexer import NumberError, ParseError, clearest, tokenize_spans, is_identifier, is_integer
 from .signature import Signature
 
 __all__ = ["parse_formula", "parse_term", "parse_head"]
@@ -156,18 +156,24 @@ class _Parser:
         # a relational atom, e.g. "(p + 100) >= 100". Try the formula reading and
         # backtrack if a relational operator follows (or it fails to parse).
         save = self.pos
+        failed = None
         try:
             self.eat("(")
             inner = self.parse_formula()
             self.eat(")")
-            if self.peek() in _RELOPS:
-                raise self.error("backtrack: parenthesized term, not formula")
-            return inner
+            if self.peek() not in _RELOPS:
+                return inner
         except NumberError:
             raise
-        except ParseError:
-            self.pos = save
+        except ParseError as exc:
+            failed = exc
+        self.pos = save
+        try:
             return self.parse_atom()
+        except NumberError:
+            raise
+        except ParseError as exc:
+            raise (clearest(failed, exc) if failed else exc) from None
 
     def parse_quantifier(self, ctor):
         self.eat()  # forall / exists
@@ -216,6 +222,8 @@ class _Parser:
             kind = self.sig.kind(tok)
             if kind in ("fluent", "predicate"):
                 return self.parse_predicate_atom()
+            if kind is None and tok in self.sig.whole_sorts and self.peek(1) == "(":
+                return self.parse_whole_sort()
         # Otherwise it is a relational atom over terms: t1 op t2.
         left = self.parse_term()
         op = self.peek()
@@ -240,6 +248,20 @@ class _Parser:
                 return PredicateFluent(name, args[:-1], args[-1])
             return SuppressedPredicateFluent(name, args)
         return Predicate(name, args)
+
+    def parse_whole_sort(self) -> Formula:
+        """``car(x)``, where ``car`` names the whole sort of ``x``: true."""
+        start = self.pos
+        name = self.eat_name()
+        sort = self.sig.whole_sorts[name]
+        args = self.parse_arg_list()
+        if len(args) != 1:
+            raise self.error(f"{name!r} is a type: it takes 1 argument, got {len(args)}", start)
+        found = getattr(args[0], "sort", None) or getattr(args[0], "result_sort", None)
+        if found != sort:
+            raise self.error(f"{name!r} is the whole sort {sort.name}, but its argument has "
+                             f"{f'sort {found.name}' if found else 'no object sort'}", start)
+        return Top()
 
     def parse_term(self) -> Term:
         left = self.parse_primary_term()

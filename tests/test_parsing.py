@@ -174,3 +174,17 @@ def test_trailing_token_rejected(sig, env):
 def test_fluent_used_as_term_rejected(sig, env):
     with pytest.raises(ParseError):
         parse_formula("HasRewardPlan(c,h) = p", sig, env)  # predicate fluent isn't a term
+
+
+@pytest.mark.parametrize("text, at, message", [
+    ("(Bogus(c))?", "Bogus", "Unknown function symbol 'Bogus'"),
+    ("(Open(d1) & Bogus(c))?", "Bogus", "Unknown function symbol 'Bogus'"),
+    ("(Open(d1)? | pi x:Nothing. Open(x)?)", "Nothing", "Unknown sort: 'Nothing'"),
+    ("((Open(d1) & (Open(d1) | Bogus(c))))?", "Bogus", "Unknown function symbol 'Bogus'"),
+    ("(selectHotelRoom(c,r,h); Bogus(c)?)", "Bogus", "Unknown function symbol 'Bogus'"),
+])
+def test_the_error_inside_parentheses_is_the_real_one(sig, env, text, at, message):
+    """Parentheses have two readings; the error is that of the one that got further."""
+    with pytest.raises(ParseError) as info:
+        parse_program(text, sig, env)
+    assert (str(info.value), info.value.offset) == (message, text.index(at))

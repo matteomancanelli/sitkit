@@ -343,6 +343,11 @@ and `ms(...)` for agent and system programs) into the data of a YAML mapping
 block, with positions, so that `load_mapping` checks it and points into the text
 file. See `examples/pddl/jam_mapping.txt`.
 
+The type predicates of a PDDL domain can be used in the bodies. A type that is a
+whole sort has no predicate in the theory: give these types to `load_mapping` as
+`whole_sorts` (from `TypeInfo.whole`, and to `read_text_mapping` among the
+`arg_sorts`), and `car(x)` is read as true for every `x` of the sort.
+
 ### Comparing two inputs
 
 `sitkit.compare.compare_theories(a, b)` checks that two theories have the same

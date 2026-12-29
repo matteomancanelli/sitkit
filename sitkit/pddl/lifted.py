@@ -475,8 +475,7 @@ class _DomainReader:
             return ("and", tuple(parts))
         if head in ("or", "imply", "exists", "forall"):
             raise self.error(f"{head} in a precondition is not supported: PDDL preconditions are "
-                             "conjunctions of literals and equalities (write first-order "
-                             "preconditions in YAML)", node[0])
+                             "conjunctions of literals and equalities", node[0])
         if head in ("when", "oneof", "increase", "decrease", "assign"):
             raise self.error(f"{head} cannot appear in a precondition", node[0])
         return ("and", (self.literal(node, scope),))
