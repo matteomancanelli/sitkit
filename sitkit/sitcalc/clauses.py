@@ -35,6 +35,7 @@ from itertools import combinations, permutations, product
 from time import perf_counter
 from typing import Dict, Iterable, Iterator, List, Mapping, Optional, Sequence, Tuple
 
+from .finite import DeadlineReached
 from .formulas import And, Eq, Exists, Forall, Formula, Not, Or, Predicate, SuppressedPredicateFluent
 from .terms import Const, Sort, Var
 
@@ -388,13 +389,20 @@ def subsumes(a: Candidate, b: Candidate, constants: Mapping[str, Sequence[str]] 
     return False
 
 
-def minimal(candidates: Iterable[Candidate], constants: Mapping[str, Sequence[str]] = {}) -> List[Candidate]:
+def minimal(candidates: Iterable[Candidate], constants: Mapping[str, Sequence[str]] = {}, *,
+            deadline: Optional[float] = None) -> List[Candidate]:
     """The clauses that no other clause of ``candidates`` subsumes (one of each
     group of equivalent ones), in a fixed order: by length, then by number of
     variables. A clause may be subsumed by one that comes later, longer than it, so
-    those already kept are looked at again when a clause joins them."""
+    those already kept are looked at again when a clause joins them.
+
+    The time is quadratic in the number of clauses. After ``deadline`` (a
+    ``time.perf_counter()`` value) it raises :class:`sitkit.sitcalc.finite.DeadlineReached`: the
+    clauses kept so far are not the answer."""
     out: List[Candidate] = []
     for c in sorted(candidates, key=lambda c: (len(c.universal), -len(_variables(c.universal)), c.universal)):
+        if deadline is not None and perf_counter() > deadline:
+            raise DeadlineReached
         if any(subsumes(d, c, constants) for d in out):
             continue
         out = [d for d in out if not subsumes(c, d, constants)]

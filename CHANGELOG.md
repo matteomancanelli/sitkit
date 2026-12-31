@@ -3,6 +3,12 @@
 All notable changes to SitKit are listed here. Versions follow
 [semantic versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- `sitkit.sitcalc.clauses.minimal` with `deadline`: it raises `DeadlineReached` when the time ends first.
+
 ## [0.2.0] - 2026-12-31
 
 ### Added

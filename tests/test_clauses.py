@@ -9,9 +9,10 @@ import pytest
 from sitkit.ground.stateset import StateSet
 from sitkit.io.printing import pp_formula
 from sitkit.io.loader import load_theory
+from sitkit.sitcalc import clauses as clauses_module
 from sitkit.sitcalc.clauses import (EQ, Candidate, Vocabulary, canonical_clause, clauses, existentials,
                                     forall_exists, minimal, subsumes, weakenings)
-from sitkit.sitcalc.finite import embeds, holds
+from sitkit.sitcalc.finite import DeadlineReached, embeds, holds
 from sitkit.sitcalc.primed import match_formula
 from sitkit.sitcalc.regression import regress_through_program
 from sitkit.sitcalc.situation_ops import suppress_situation
@@ -195,6 +196,26 @@ def test_subsumption_and_the_minimal_clauses_agree_with_the_definition(v, k, n):
     # the same clauses whatever the order they come in
     rng.shuffle(pool)
     assert minimal(pool, v.constants) == kept
+
+
+def test_minimal_stops_at_its_deadline(monkeypatch):
+    cs, _ = clauses(BINARY, 2, 3)
+    now = [0]
+
+    def clock():
+        now[0] += 1
+        return now[0]
+    monkeypatch.setattr(clauses_module, "perf_counter", clock)
+    kept = minimal(cs)
+    assert now[0] == 0                       # without a deadline nobody looks at the time
+    assert minimal(cs, deadline=len(cs)) == kept
+    now[0] = 0
+    with pytest.raises(DeadlineReached):
+        minimal(cs, deadline=len(cs) - 1)
+    now[0] = 0
+    with pytest.raises(DeadlineReached):
+        minimal(cs, deadline=3)
+    assert now[0] == 4
 
 
 def _closure(start, v, k, n):
