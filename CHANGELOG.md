@@ -3,7 +3,7 @@
 All notable changes to SitKit are listed here. Versions follow
 [semantic versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.2.0] - 2026-12-31
 
 ### Added
 
@@ -78,4 +78,5 @@ First release.
 - PDDL: typed STRIPS domains and problems, grounding into a propositional theory, and a set-based STRIPS interpreter.
 - Size metrics: the number of syntax-tree nodes of terms, formulas, programs and theories.
 
+[0.2.0]: https://github.com/matteomancanelli/sitkit/releases/tag/v0.2.0
 [0.1.0]: https://github.com/matteomancanelli/sitkit/releases/tag/v0.1.0

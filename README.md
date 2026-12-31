@@ -31,7 +31,7 @@ and Python 3.12 (z3-solver 5.5.0, PyYAML 6.0.4).
 With pip, from GitHub:
 
 ```bash
-pip install "git+https://github.com/matteomancanelli/sitkit.git@v0.1.0"
+pip install "git+https://github.com/matteomancanelli/sitkit.git@v0.2.0"
 ```
 
 From a clone, in editable mode with the test dependencies:
