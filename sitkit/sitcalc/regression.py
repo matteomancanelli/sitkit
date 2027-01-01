@@ -14,7 +14,8 @@ from .traversal import (
 from sitkit.golog.programs import *
 from sitkit.golog.substitution import free_object_vars_program, subst_program
 
-__all__ = ["regress_through_program", "regress_through_agent_program", "regress", "regress_to_S0"]
+__all__ = ["regress_through_program", "regress_through_agent_program", "regress_for_every_reaction", "regress",
+           "regress_to_S0"]
 
 
 _ATOM_TYPES = (Predicate, PredicateFluent, Poss, Eq, Comparison)
@@ -79,16 +80,7 @@ def regress_through_program(
     The result is always a state formula uniform in ``situation``, regardless of
     the shape of ``program``.
     """
-    if is_situation_suppressed(formula):
-        goal = restore_situation(formula, situation)
-    elif is_uniform_in(formula, situation):
-        goal = formula
-    else:
-        raise ValueError(
-            "Goal must be situation-suppressed or uniform in the given situation."
-        )
-
-    return _regress_through(goal, program, situation, theory)
+    return _regress_through(_uniform_goal(formula, situation), program, situation, theory)
 
 
 def regress_through_agent_program(
@@ -106,11 +98,53 @@ def regress_through_agent_program(
     return regress_through_program(formula, system_program(program, theory), situation, theory)
 
 
+def regress_for_every_reaction(
+    formula: Formula,
+    program: Program,
+    situation: SituationTerm,
+    theory: BasicActionTheory,
+) -> Formula:
+    """``W[phi, delta]``: the agent can execute the iteration-free agent program ``delta`` of an NDBAT to its end,
+    and reach a state where ``phi`` holds, whatever the reactions of the environment are.
+
+    It is :func:`regress_through_program`, except for a call ``B(x)`` of an action with reactions, without its reaction:
+
+        W[phi, B(x)] = R_D[Poss_ag(B(x), s) & forall e. (Poss(B(x, e), s) -> phi(do(B(x, e), s)))]
+
+    The choices and the picks of the program stay with the agent, who makes each of them before the reactions that
+    follow it. So the formula is a sufficient condition, and also a necessary one when the program is
+    situation-determined: otherwise, with ``(b; phi?; c) | (b; ~phi?; d)``, an agent that chooses after the reaction
+    of ``b`` can do more. An action without reactions, or with its reaction written, is regressed as usual."""
+    return _regress_through(_uniform_goal(formula, situation), program, situation, theory, every_reaction=True)
+
+
+def _uniform_goal(formula: Formula, situation: SituationTerm) -> Formula:
+    if is_situation_suppressed(formula):
+        return restore_situation(formula, situation)
+    if is_uniform_in(formula, situation):
+        return formula
+    raise ValueError("Goal must be situation-suppressed or uniform in the given situation.")
+
+
+def _regress_agent_call(goal: Formula, call: PrimAction, situation: SituationTerm, theory) -> Formula:
+    """``W[goal, B(x)]`` for a call without its reaction."""
+    from sitkit.sitcalc.ndbat import REACTION
+    given = {v for t in call.args for v in free_object_vars_term(t)}
+    e = fresh_var_like(Var("e", REACTION), given | free_object_vars(goal))
+    a = ActionConst(call.name, call.args + (e,))
+    goal = _rename_bound(goal, given | {e})
+    after = restore_situation(suppress_situation(goal), DoTerm(a, situation))
+    axiom = theory.agent_precondition_axioms[call.name]
+    possible = subst_formula(axiom.rhs, {**dict(zip(axiom.action.params, call.args)), axiom.situation: situation})
+    return regress(And((possible, Forall((e,), Implies(Poss(a, situation), after)))), theory)
+
+
 def _regress_through(
     goal: Formula,
     program: Program,
     situation: SituationTerm,
     theory: BasicActionTheory,
+    every_reaction: bool = False,
 ) -> Formula:
     # Invariant: ``goal`` is uniform in ``situation``; the result is too.
 
@@ -119,6 +153,10 @@ def _regress_through(
         return goal
 
     if isinstance(program, PrimAction):
+        if every_reaction:
+            from sitkit.golog.restriction import is_agent_call
+            if is_agent_call(program, theory):
+                return _regress_agent_call(goal, program, situation, theory)
         # R[phi, alpha] = R_D[Poss(alpha, s) & phi(do(alpha, s))]
         # The goal is moved under do(a, s): its binders must not capture the
         # variables of the action (a goal "exists x. ~F(x)" through a(x)).
@@ -136,14 +174,14 @@ def _regress_through(
 
     if isinstance(program, Seq):
         # R[phi, d1; d2] = R[R[phi, d2], d1]
-        inner = _regress_through(goal, program.second, situation, theory)
-        return _regress_through(inner, program.first, situation, theory)
+        inner = _regress_through(goal, program.second, situation, theory, every_reaction)
+        return _regress_through(inner, program.first, situation, theory, every_reaction)
 
     if isinstance(program, Choice):
         # R[phi, d1 | d2] = R[phi, d1] | R[phi, d2]
         return Or((
-            _regress_through(goal, program.left, situation, theory),
-            _regress_through(goal, program.right, situation, theory),
+            _regress_through(goal, program.left, situation, theory, every_reaction),
+            _regress_through(goal, program.right, situation, theory, every_reaction),
         ))
 
     if isinstance(program, IfThenElse):
@@ -153,7 +191,7 @@ def _regress_through(
             Seq(TestFormula(program.condition), program.then_branch),
             Seq(TestFormula(Not(program.condition)), program.else_branch),
         )
-        return _regress_through(goal, desugared, situation, theory)
+        return _regress_through(goal, desugared, situation, theory, every_reaction)
 
     if isinstance(program, Pick):
         # R[phi, (pi x) d(x)] = (exists x) R[phi, d(x)], with x renamed if it is
@@ -169,7 +207,7 @@ def _regress_through(
                     taken.add(renaming[v])
             variables = tuple(renaming.get(v, v) for v in variables)
             body = subst_program(body, renaming)
-        return Exists(variables, _regress_through(goal, body, situation, theory))
+        return Exists(variables, _regress_through(goal, body, situation, theory, every_reaction))
 
     raise NotImplementedError(f"Unsupported program type: {type(program)}")
 

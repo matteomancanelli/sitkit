@@ -9,12 +9,13 @@ and R[Match, delta] exactly when some branch leads to the primed state."""
 
 from itertools import chain, combinations, product
 from pathlib import Path
+import random
 
 import pytest
 import z3
 
 from sitkit.golog.substitution import free_object_vars_program
-from sitkit.golog.programs import Choice, Nil, Pick, PrimAction, Seq, Star, TestFormula
+from sitkit.golog.programs import Choice, IfThenElse, Nil, Pick, PrimAction, Seq, Star, TestFormula
 from sitkit.golog.restriction import (
     PatternError, is_agent_call, pattern_actions, patterns, restrict, system_program,
 )
@@ -22,11 +23,13 @@ from sitkit.ground import Instance, executions, expand_program, ground_theory
 from sitkit.io.loader import load_mapping, load_theory
 from sitkit.sitcalc.finite import holds
 from sitkit.sitcalc.formulas import (
-    And, Eq, Exists, Forall, Not, Or, Predicate, SuppressedPredicateFluent, Top,
+    And, Bottom, Eq, Exists, Forall, Not, Or, Predicate, SuppressedPredicateFluent, Top,
 )
 from sitkit.sitcalc.ndbat import REACTION, reaction_closure
 from sitkit.sitcalc.primed import match_formula, prime, primed_name
-from sitkit.sitcalc.regression import regress_through_agent_program, regress_through_program
+from sitkit.sitcalc.regression import (
+    regress_for_every_reaction, regress_through_agent_program, regress_through_program,
+)
 from sitkit.sitcalc.simplification import simplify
 from sitkit.sitcalc.situation_ops import mentions_fluents, suppress_situation
 from sitkit.sitcalc.terms import Const, Sort, SituationVar, Var
@@ -157,6 +160,128 @@ def test_match_regressed_is_the_transition_relation():
                 for after in states:
                     atoms = set(state) | {(primed_name(a[0]), *a[1:]) for a in after}
                     assert holds(relation, objects, atoms, env) == (after in reached)
+
+
+# -- every reaction ------------------------------------------------------------
+
+OPEN, JAMMED = (lambda t, name=name: SuppressedPredicateFluent(name, (t,)) for name in ("Open", "Jammed"))
+
+
+def for_every_reaction(goal, program, theory):
+    return simplify(suppress_situation(regress_for_every_reaction(goal, program, S, theory)))
+
+
+def test_every_reaction_by_hand():
+    low, _, _ = jam()
+    push, kick = PrimAction("push", (d,)), PrimAction("kick", (d,))
+    closed = And((Not(OPEN(d)), Not(JAMMED(d))))
+    objects = {"Door": ("door1", "door2"), "Reaction": ("ok", "jam")}
+
+    def same(formula, expected):
+        for state in powerset([(f, x) for f in ("Open", "Jammed") for x in objects["Door"]]):
+            for env in env_values({d}, objects):
+                assert holds(formula, objects, state, env) == holds(expected, objects, state, env)
+    same(for_every_reaction(Top(), push, low), closed)
+    # some reaction opens the door, but not every one
+    same(regress(OPEN(d), system_program(push, low), low), closed)
+    same(for_every_reaction(OPEN(d), push, low), Bottom())
+    same(for_every_reaction(Top(), Seq(push, TestFormula(OPEN(d))), low), Bottom())
+    # a program that handles both
+    handled = Seq(push, Choice(TestFormula(OPEN(d)), Seq(TestFormula(JAMMED(d)), kick)))
+    same(for_every_reaction(OPEN(d), handled, low), closed)
+    # with its reaction written, or without reactions, it is the usual regression
+    for program in (PrimAction("push", (d, Const("ok", REACTION))), Seq(kick, kick), Nil()):
+        assert for_every_reaction(OPEN(d), program, low) == regress(OPEN(d), program, low)
+    # the choice comes before the reaction: enough for the agent, not necessary when the program is not situation-determined
+    late = Choice(Seq(push, TestFormula(OPEN(d))), Seq(push, TestFormula(JAMMED(d))))
+    same(for_every_reaction(Top(), late, low), Bottom())
+
+
+def test_every_reaction_does_not_capture_variables():
+    """The reaction variable against one with the same name in the goal, in the call and in a binder."""
+    low, _, _ = jam()
+    x = Var("e", DOOR)
+    outer = Exists((d,), Not(OPEN(d)))
+    objects = {"Door": ("door1", "door2"), "Reaction": ("ok", "jam")}
+    for goal, call in ((outer, PrimAction("push", (d,))), (OPEN(x), PrimAction("push", (x,))),
+                       (Forall((e,), Or((Eq(e, Const("ok", REACTION)), OPEN(d)))), PrimAction("push", (d,)))):
+        formula = for_every_reaction(goal, call, low)
+        for state in powerset([(f, o) for f in ("Open", "Jammed") for o in objects["Door"]]):
+            for env in env_values({d, x}, objects):
+                assert holds(formula, objects, state, env) == _wins(low, objects, call, set(state), env, goal)
+
+
+def _wins(low, objects, program, state, env, goal) -> bool:
+    """``W[goal, program]`` in a state of the jam theory, by its meaning: no regression."""
+    ground = ground_theory(low, Instance({"Door": list(objects["Door"])}, frozenset()))
+
+    def step(key, now):
+        after = ground.successor(key, frozenset(now))
+        return None if after is None else set(after)
+
+    def go(p, now, env, then) -> bool:
+        if isinstance(p, Nil):
+            return then(now)
+        if isinstance(p, TestFormula):
+            return holds(p.condition, objects, now, env) and then(now)
+        if isinstance(p, Seq):
+            return go(p.first, now, env, lambda later: go(p.second, later, env, then))
+        if isinstance(p, Choice):
+            return go(p.left, now, env, then) or go(p.right, now, env, then)
+        if isinstance(p, IfThenElse):
+            return go(p.then_branch if holds(p.condition, objects, now, env) else p.else_branch, now, env, then)
+        if isinstance(p, Pick):
+            return any(go(p.body, now, {**env, **dict(zip(p.vars, values))}, then)
+                       for values in product(*(objects[v.sort.name] for v in p.vars)))
+        args = tuple(env.get(a, getattr(a, "name", a)) for a in p.args)
+        if is_agent_call(p, low):
+            after = [step((p.name, *args, r), now) for r in objects["Reaction"]]
+            after = [s for s in after if s is not None]
+            return bool(after) and all(map(then, after))
+        after = step((p.name, *args), now)
+        return after is not None and then(after)
+    return go(program, state, env, lambda now: holds(goal, objects, now, env))
+
+
+def test_every_reaction_agrees_with_its_meaning_on_random_programs():
+    low, _, _ = jam()
+    objects = {"Door": ("door1", "door2"), "Reaction": ("ok", "jam")}
+    states = [set(s) for s in powerset([(f, o) for f in ("Open", "Jammed") for o in objects["Door"]])]
+    rng = random.Random(7)
+
+    def test(t):
+        f = rng.choice((OPEN, JAMMED))(t)
+        return f if rng.random() < 0.5 else Not(f)
+
+    def program(depth, scope):
+        kind = rng.choice(("act", "act", "test", "nil") if depth == 0 else ("seq", "seq", "seq", "choice", "if", "pick", "act"))
+        t = rng.choice(scope)
+        if kind == "act":
+            return PrimAction(rng.choice(("push", "push", "kick")), (t,))
+        if kind == "test":
+            return TestFormula(test(t))
+        if kind == "nil":
+            return Nil()
+        if kind == "pick":
+            x = rng.choice((d, Var("x", DOOR)))            # it may hide an outer one, or the d of the goal
+            return Pick((x,), program(depth - 1, [*scope, x, x]))
+        if kind == "if":
+            return IfThenElse(test(t), program(depth - 1, scope), program(depth - 1, scope))
+        return (Seq if kind == "seq" else Choice)(program(depth - 1, scope), program(depth - 1, scope))
+    answers, strict = {True: 0, False: 0}, 0
+    for _ in range(250):
+        p = program(3, [d])
+        goal = rng.choice((Top(), OPEN(d), Exists((d,), JAMMED(d))))
+        formula, some = for_every_reaction(goal, p, low), regress(goal, system_program(p, low), low)
+        for env in env_values({d}, objects):
+            for state in rng.sample(states, 6):
+                won = holds(formula, objects, state, env)
+                assert won == _wins(low, objects, p, state, env, goal), (p, goal, state, env)
+                possible = holds(some, objects, state, env)
+                assert possible or not won                 # it is stronger than the existence of an execution
+                answers[won] += 1
+                strict += possible and not won
+    assert min(answers.values()) > 300 and strict > 100
 
 
 def test_prime_and_match():

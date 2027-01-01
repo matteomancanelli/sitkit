@@ -370,7 +370,8 @@ may be renamed (`reactions={"ok": "r1"}`).
   names), the restriction `delta|beta` of a program to a sequence of system
   actions, and `system_program`, which reads each agent call `B(x)` of an action
   with reactions as `pi e. B(x, e)`. `regress_through_agent_program` regresses
-  an agent program that way.
+  an agent program that way. `regress_for_every_reaction` asks more: that the agent
+  can execute the program to its end whatever the reactions are.
 - `sitkit.smt.invariants.inductive_subset`: the largest subset of candidate
   formulas that every action of a theory preserves (consecution only);
   `preservation_violation(theory, formula, action)` is the query it checks for

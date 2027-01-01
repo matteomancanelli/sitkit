@@ -8,6 +8,8 @@ All notable changes to SitKit are listed here. Versions follow
 ### Added
 
 - `sitkit.sitcalc.clauses.minimal` with `deadline`: it raises `DeadlineReached` when the time ends first.
+- `sitkit.sitcalc.regression.regress_for_every_reaction`: the states where the agent can execute an iteration-free agent
+  program to its end and reach a goal, whatever the reactions of the environment are.
 
 ## [0.2.0] - 2026-12-31
 
